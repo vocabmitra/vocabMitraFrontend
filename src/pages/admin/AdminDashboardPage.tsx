@@ -50,6 +50,8 @@ export default function AdminDashboardPage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedTypeFilter, setSelectedTypeFilter] = useState<string>('ALL');
   const [selectedTagFilter, setSelectedTagFilter] = useState<string>('ALL');
+  const [selectedTierFilter, setSelectedTierFilter] = useState<'ALL' | 'FREE' | 'PREMIUM'>('ALL');
+  const [togglingTierId, setTogglingTierId] = useState<number | null>(null);
 
   // Modals state
   const [isFormModalOpen, setIsFormModalOpen] = useState(false);
@@ -116,9 +118,41 @@ export default function AdminDashboardPage() {
         selectedTagFilter === 'ALL' ||
         item.useCaseTag.toUpperCase().includes(selectedTagFilter.toUpperCase());
 
-      return matchesSearch && matchesType && matchesTag;
+      const matchesTier =
+        selectedTierFilter === 'ALL' ||
+        (selectedTierFilter === 'PREMIUM' ? Boolean(item.isPremium) : !item.isPremium);
+
+      return matchesSearch && matchesType && matchesTag && matchesTier;
     });
-  }, [vocabs, searchQuery, selectedTypeFilter, selectedTagFilter]);
+  }, [vocabs, searchQuery, selectedTypeFilter, selectedTagFilter, selectedTierFilter]);
+
+  const handleToggleVocabTier = async (item: Vocab & { message?: string }) => {
+    setTogglingTierId(item.id);
+    const nextPremium = !item.isPremium;
+    try {
+      await adminApi.updateVocab(item.id, {
+        vocab: item.vocab,
+        vocabType: item.vocabType,
+        useCaseTag: item.useCaseTag,
+        trick: item.trick,
+        meaning: item.meaning,
+        example: item.example,
+        message: item.message,
+        isPremium: nextPremium,
+      });
+      setVocabs((prev) =>
+        prev.map((v) => (v.id === item.id ? { ...v, isPremium: nextPremium } : v))
+      );
+      addToast(
+        `"${item.vocab}" marked as ${nextPremium ? 'Premium (Pro)' : 'Free'}.`,
+        'success'
+      );
+    } catch {
+      addToast('Failed to update word tier', 'error');
+    } finally {
+      setTogglingTierId(null);
+    }
+  };
 
   // Handlers for Vocab Form Submit
   const handleFormSubmit = async (formData: VocabInput) => {
@@ -338,6 +372,17 @@ export default function AdminDashboardPage() {
                       </option>
                     ))}
                   </select>
+
+                  {/* Filter by Access Tier */}
+                  <select
+                    value={selectedTierFilter}
+                    onChange={(e) => setSelectedTierFilter(e.target.value as 'ALL' | 'FREE' | 'PREMIUM')}
+                    className="bg-cream text-ink text-xs font-semibold rounded-xl py-2 px-3 border border-black/10 dark:border-white/10 focus:outline-none cursor-pointer shrink-0"
+                  >
+                    <option value="ALL">All Tiers</option>
+                    <option value="FREE">Free Only</option>
+                    <option value="PREMIUM">Pro Only</option>
+                  </select>
                 </div>
               </div>
 
@@ -374,14 +419,22 @@ export default function AdminDashboardPage() {
                             </td>
 
                             <td className="py-4 px-5 font-bricolage text-base font-bold text-ink">
-                              <div className="flex items-center gap-2">
+                              <div className="flex items-center gap-2 flex-wrap">
                                 <span>{item.vocab}</span>
-                                {item.isPremium && (
-                                  <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full bg-orange-500/15 text-orange-500 font-inter text-[10px] font-extrabold uppercase">
-                                    <Crown size={10} className="fill-orange-500" />
-                                    Pro
-                                  </span>
-                                )}
+                                <button
+                                  type="button"
+                                  disabled={togglingTierId === item.id}
+                                  onClick={() => handleToggleVocabTier(item)}
+                                  title={item.isPremium ? 'Click to switch to Free tier' : 'Click to gate behind Pro subscription'}
+                                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-inter text-[10px] font-extrabold uppercase border cursor-pointer transition-all disabled:opacity-50 ${
+                                    item.isPremium
+                                      ? 'bg-orange-500/15 text-orange-500 border-orange-500/30 hover:bg-orange-500/25'
+                                      : 'bg-black/5 dark:bg-white/5 text-ink-soft border-black/10 dark:border-white/10 hover:text-ink'
+                                  }`}
+                                >
+                                  {item.isPremium && <Crown size={10} className="fill-orange-500" />}
+                                  {togglingTierId === item.id ? '…' : item.isPremium ? 'Pro' : 'Free'}
+                                </button>
                               </div>
                             </td>
 

@@ -7,29 +7,9 @@ import type {
 } from '../../types';
 import { ENABLE_MOCK_DATA } from '../../utils/constants';
 import { logger } from '../../utils/logger';
+import { getMockSubscriptionPlans } from '../mock/fixtures/subscriptionFixtures';
 
 const SUBSCRIPTION_BASE = '/subscription';
-
-const FALLBACK_PUBLIC_PLANS: SubscriptionPlanUserResponse[] = [
-  {
-    subscriptionPlanId: 1,
-    planName: 'Explore More',
-    durationInMonths: 1,
-    planPrice: 99,
-  },
-  {
-    subscriptionPlanId: 2,
-    planName: 'Go Further',
-    durationInMonths: 3,
-    planPrice: 249,
-  },
-  {
-    subscriptionPlanId: 3,
-    planName: 'Master Vocabulary',
-    durationInMonths: 6,
-    planPrice: 399,
-  },
-];
 
 export const subscriptionApi = {
   /**
@@ -66,7 +46,12 @@ export const subscriptionApi = {
     } catch (err) {
       if (ENABLE_MOCK_DATA) {
         logger.warn('[subscriptionApi] GET /subscription/public failed, using fallback plans:', err);
-        return [...FALLBACK_PUBLIC_PLANS];
+        return getMockSubscriptionPlans().map((p) => ({
+          subscriptionPlanId: p.subscriptionPlanId,
+          planName: p.planName,
+          durationInMonths: p.durationInMonths,
+          planPrice: p.planPrice,
+        }));
       }
       throw err;
     }

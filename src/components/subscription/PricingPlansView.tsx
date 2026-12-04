@@ -10,7 +10,15 @@ import { loadRazorpayScript } from '../../utils/razorpay';
 import { normalizeError } from '../../utils/errorHandler';
 import { logger } from '../../utils/logger';
 import { isAdminRole, isSubscribedRole, type SubscriptionPlanUserResponse } from '../../types';
+import {
+  useSubscriptionConfigStore,
+  type PlanDisplayOverride,
+} from '../../store/useSubscriptionConfigStore';
 import { SubscriptionNudgeModal } from './SubscriptionNudgeModal';
+
+interface PricingPlansViewProps {
+  overridePlans?: SubscriptionPlanUserResponse[];
+}
 
 interface TierPresentation {
   subtitle: string;
@@ -26,11 +34,14 @@ interface TierPresentation {
 
 function getTierPresentation(
   plan: SubscriptionPlanUserResponse,
-  monthlyBaseline: number
+  monthlyBaseline: number,
+  override?: PlanDisplayOverride
 ): TierPresentation {
   const months = plan.durationInMonths;
+  let base: TierPresentation;
+
   if (months <= 1) {
-    return {
+    base = {
       subtitle: 'Full mnemonics access.',
       ctaLabel: 'Choose Monthly',
       features: [
@@ -46,10 +57,9 @@ function getTierPresentation(
       iconType: 'book',
       referencePrice: plan.planPrice < 197 ? 197 : undefined,
     };
-  }
-  if (months <= 3) {
+  } else if (months <= 3) {
     const baseline = monthlyBaseline * months;
-    return {
+    base = {
       subtitle: 'Consistency for better results.',
       ctaLabel: 'Choose Quarterly',
       popular: true,
@@ -68,24 +78,57 @@ function getTierPresentation(
       iconType: 'crown',
       referencePrice: baseline > plan.planPrice ? baseline : undefined,
     };
+  } else {
+    const baseline = monthlyBaseline * months;
+    base = {
+      subtitle: 'Long-term learning. Maximum value.',
+      ctaLabel: months === 6 ? 'Choose Half-Yearly' : `Choose ${months} Months`,
+      features: [
+        'All premium features',
+        'Unlimited practice',
+        'Revision & recall tools',
+        'Priority updates',
+        'Best overall value',
+      ],
+      waveFillClass: 'fill-[#fef3c7] dark:fill-amber-500/15',
+      borderClass: 'border-[#fde68a]/80 dark:border-amber-500/25',
+      ctaClass:
+        'bg-white dark:bg-[#222226] text-[#0f172a] dark:text-[#f8fafc] border border-black/15 dark:border-white/15 hover:bg-amber-50 dark:hover:bg-amber-500/15',
+      iconType: 'infinity',
+      referencePrice: baseline > plan.planPrice ? baseline : undefined,
+    };
   }
-  const baseline = monthlyBaseline * months;
+
+  const isHighlighted = override?.isHighlighted ?? Boolean(base.popular);
+  const badgeText =
+    override?.badgeText !== undefined
+      ? override.badgeText
+      : base.popular
+      ? 'Most Popular'
+      : '';
+
   return {
-    subtitle: 'Long-term learning. Maximum value.',
-    ctaLabel: months === 6 ? 'Choose Half-Yearly' : `Choose ${months} Months`,
-    features: [
-      'All premium features',
-      'Unlimited practice',
-      'Revision & recall tools',
-      'Priority updates',
-      'Best overall value',
-    ],
-    waveFillClass: 'fill-[#fef3c7] dark:fill-amber-500/15',
-    borderClass: 'border-[#fde68a]/80 dark:border-amber-500/25',
-    ctaClass:
-      'bg-white dark:bg-[#222226] text-[#0f172a] dark:text-[#f8fafc] border border-black/15 dark:border-white/15 hover:bg-amber-50 dark:hover:bg-amber-500/15',
-    iconType: 'infinity',
-    referencePrice: baseline > plan.planPrice ? baseline : undefined,
+    ...base,
+    subtitle: override?.subtitle || base.subtitle,
+    ctaLabel: override?.ctaLabel || base.ctaLabel,
+    features:
+      override?.features && override.features.length > 0
+        ? override.features
+        : base.features,
+    popular: Boolean(badgeText),
+    waveFillClass: isHighlighted
+      ? 'fill-[#ffedd5] dark:fill-orange-500/20'
+      : base.waveFillClass,
+    borderClass: isHighlighted
+      ? 'border-2 border-[#f97316] shadow-[0_14px_40px_rgba(249,115,22,0.16)] dark:shadow-[0_14px_40px_rgba(249,115,22,0.22)]'
+      : 'border border-black/10 dark:border-white/10',
+    ctaClass: isHighlighted
+      ? 'bg-gradient-to-r from-[#ff7a1a] to-[#ea580c] text-white border-none shadow-[0_8px_20px_rgba(234,88,12,0.35)] hover:from-[#f97316] hover:to-[#d94c08]'
+      : base.ctaClass,
+    referencePrice:
+      override?.referencePrice !== undefined
+        ? override.referencePrice ?? undefined
+        : base.referencePrice,
   };
 }
 
@@ -118,15 +161,16 @@ function TierIcon({ type }: { type: TierPresentation['iconType'] }) {
   );
 }
 
-export function PricingPlansView() {
+export function PricingPlansView({ overridePlans }: PricingPlansViewProps = {}) {
   const navigate = useNavigate();
   const location = useLocation();
   const { user, isAuthenticated, token, subscriptionEndDate, upgradeSubscription, setProfile } =
     useAuthStore();
   const addToast = useUIStore((s) => s.addToast);
+  const { freeTier, enableNudgeModal, planOverrides } = useSubscriptionConfigStore();
 
-  const [plans, setPlans] = useState<SubscriptionPlanUserResponse[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
+  const [fetchedPlans, setFetchedPlans] = useState<SubscriptionPlanUserResponse[]>([]);
+  const [isLoading, setIsLoading] = useState(!overridePlans);
   const [processingPlanId, setProcessingPlanId] = useState<number | null>(null);
   const [showNudgeModal, setShowNudgeModal] = useState(false);
 
@@ -135,16 +179,16 @@ export function PricingPlansView() {
   const isAdmin = isLoggedIn && isAdminRole(user?.role);
 
   useEffect(() => {
+    if (overridePlans) {
+      return;
+    }
     let active = true;
     const loadPlans = async () => {
       setIsLoading(true);
       try {
         const fetched = await subscriptionApi.getPublicPlans(0, 10);
         if (!active) return;
-        const paidSorted = [...fetched]
-          .filter((p) => p.planPrice > 0)
-          .sort((a, b) => a.durationInMonths - b.durationInMonths);
-        setPlans(paidSorted);
+        setFetchedPlans(fetched);
       } catch (err) {
         logger.error('[PricingPlansView] Failed to fetch subscription plans:', err);
         if (active) {
@@ -158,7 +202,14 @@ export function PricingPlansView() {
     return () => {
       active = false;
     };
-  }, [addToast]);
+  }, [addToast, overridePlans]);
+
+  const plans = useMemo(() => {
+    const source = overridePlans ?? fetchedPlans;
+    return [...source]
+      .filter((p) => p.planPrice > 0 && planOverrides[p.subscriptionPlanId]?.isVisible !== false)
+      .sort((a, b) => a.durationInMonths - b.durationInMonths);
+  }, [overridePlans, fetchedPlans, planOverrides]);
 
   const monthlyBaseline = useMemo(() => {
     const oneMonth = plans.find((p) => p.durationInMonths === 1);
@@ -179,7 +230,7 @@ export function PricingPlansView() {
       navigate('/auth', { state: { from: location } });
       return;
     }
-    if (isSubscribed) {
+    if (isSubscribed || !enableNudgeModal) {
       navigate('/vocabulary');
       return;
     }
@@ -272,7 +323,9 @@ export function PricingPlansView() {
         modal: {
           ondismiss: () => {
             setProcessingPlanId(null);
-            setShowNudgeModal(true);
+            if (enableNudgeModal) {
+              setShowNudgeModal(true);
+            }
           },
         },
       });
@@ -324,7 +377,7 @@ export function PricingPlansView() {
       </div>
 
       {/* ─── Pricing Grid ─── */}
-      {isLoading ? (
+      {isLoading && !overridePlans ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5">
           {[0, 1, 2, 3].map((i) => (
             <div
@@ -336,54 +389,63 @@ export function PricingPlansView() {
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5 items-stretch pt-3">
           {/* Card 1: Free Tier ("Feel It") */}
-          <div className="relative flex flex-col justify-between rounded-[28px] bg-white dark:bg-[#18181b] border border-black/8 dark:border-white/10 shadow-sm hover:shadow-lg transition-all duration-300 hover:-translate-y-1 overflow-hidden">
-            <div className="p-6 pb-8 flex flex-col flex-1 relative z-10">
-              <TierIcon type="sprout" />
-              <div className="text-center">
-                <h2 className="font-bricolage text-[24px] font-extrabold text-[#0f172a] dark:text-[#f8fafc] m-0">
-                  Feel It
-                </h2>
-                <p className="font-inter text-[13px] text-[#64748b] dark:text-[#a1a1aa] mt-1 mb-5">
-                  Try the experience.
-                </p>
+          {freeTier.enabled && (
+            <div className="relative flex flex-col justify-between rounded-[28px] bg-white dark:bg-[#18181b] border border-black/8 dark:border-white/10 shadow-sm hover:shadow-lg transition-all duration-300 hover:-translate-y-1 overflow-hidden">
+              <div className="p-6 pb-8 flex flex-col flex-1 relative z-10">
+                <TierIcon type="sprout" />
+                <div className="text-center">
+                  <h2 className="font-bricolage text-[24px] font-extrabold text-[#0f172a] dark:text-[#f8fafc] m-0">
+                    {freeTier.title}
+                  </h2>
+                  <p className="font-inter text-[13px] text-[#64748b] dark:text-[#a1a1aa] mt-1 mb-5">
+                    {freeTier.subtitle}
+                  </p>
 
-                <div className="font-bricolage text-[40px] font-extrabold text-[#0f172a] dark:text-[#f8fafc] leading-none mb-6">
-                  ₹0
+                  <div className="font-bricolage text-[40px] font-extrabold text-[#0f172a] dark:text-[#f8fafc] leading-none mb-6">
+                    ₹0
+                  </div>
                 </div>
+
+                <ul className="space-y-2.5 mb-7 flex-1 list-none p-0 m-0">
+                  {freeTier.features.map((feat) => (
+                    <li
+                      key={feat}
+                      className="flex items-start gap-2.5 font-inter text-[13.5px] font-medium text-[#334155] dark:text-[#cbd5e1]"
+                    >
+                      <Check size={16} strokeWidth={2.8} className="text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                      <span>{feat}</span>
+                    </li>
+                  ))}
+                </ul>
+
+                <button
+                  type="button"
+                  onClick={handleStartFree}
+                  className="w-full py-3 px-5 rounded-full font-bricolage text-[15px] font-bold text-[#0f172a] dark:text-[#f8fafc] bg-white dark:bg-[#222226] border border-black/15 dark:border-white/15 hover:bg-black/5 dark:hover:bg-white/10 transition-all cursor-pointer"
+                >
+                  {freeTier.ctaLabel}
+                </button>
               </div>
 
-              <ul className="space-y-2.5 mb-7 flex-1 list-none p-0 m-0">
-                {['Limited word access', 'Sample mnemonics', 'Basic practice'].map((feat) => (
-                  <li
-                    key={feat}
-                    className="flex items-start gap-2.5 font-inter text-[13.5px] font-medium text-[#334155] dark:text-[#cbd5e1]"
-                  >
-                    <Check size={16} strokeWidth={2.8} className="text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
-                    <span>{feat}</span>
-                  </li>
-                ))}
-              </ul>
-
-              <button
-                type="button"
-                onClick={handleStartFree}
-                className="w-full py-3 px-5 rounded-full font-bricolage text-[15px] font-bold text-[#0f172a] dark:text-[#f8fafc] bg-white dark:bg-[#222226] border border-black/15 dark:border-white/15 hover:bg-black/5 dark:hover:bg-white/10 transition-all cursor-pointer"
-              >
-                {isLoggedIn ? 'Start Free' : 'Start Free'}
-              </button>
+              <svg viewBox="0 0 320 34" preserveAspectRatio="none" className="w-full h-7 block pointer-events-none" aria-hidden="true">
+                <path
+                  d="M0,18 C90,36 210,0 320,20 L320,34 L0,34 Z"
+                  className="fill-[#ffedd5]/80 dark:fill-orange-500/10"
+                />
+              </svg>
             </div>
-
-            <svg viewBox="0 0 320 34" preserveAspectRatio="none" className="w-full h-7 block pointer-events-none" aria-hidden="true">
-              <path
-                d="M0,18 C90,36 210,0 320,20 L320,34 L0,34 Z"
-                className="fill-[#ffedd5]/80 dark:fill-orange-500/10"
-              />
-            </svg>
-          </div>
+          )}
 
           {/* Cards 2..N: Dynamic Paid Plans from Backend */}
           {plans.map((plan) => {
-            const meta = getTierPresentation(plan, monthlyBaseline);
+            const override = planOverrides[plan.subscriptionPlanId];
+            const meta = getTierPresentation(plan, monthlyBaseline, override);
+            const badgeText =
+              override?.badgeText !== undefined
+                ? override.badgeText
+                : meta.popular
+                ? 'Most Popular'
+                : '';
             const isProcessing = processingPlanId === plan.subscriptionPlanId;
             const savingsAmount = meta.referencePrice ? Math.max(0, meta.referencePrice - plan.planPrice) : 0;
             const savingsPct =
@@ -396,10 +458,10 @@ export function PricingPlansView() {
                 key={plan.subscriptionPlanId}
                 className={`relative flex flex-col justify-between rounded-[28px] bg-white dark:bg-[#18181b] ${meta.borderClass} transition-all duration-300 hover:-translate-y-1 overflow-visible`}
               >
-                {meta.popular && (
+                {badgeText && (
                   <div className="absolute -top-3.5 left-1/2 -translate-x-1/2 z-20 inline-flex items-center gap-1.5 px-4 py-1 rounded-full bg-gradient-to-r from-[#ff7a1a] to-[#ea580c] text-white font-inter text-[12px] font-bold shadow-md whitespace-nowrap">
                     <Crown size={13} className="fill-white" />
-                    Most Popular
+                    {badgeText}
                   </div>
                 )}
 

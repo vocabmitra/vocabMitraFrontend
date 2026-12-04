@@ -6,6 +6,7 @@ import type {
 } from '../../types';
 import { ENABLE_MOCK_DATA } from '../../utils/constants';
 import { logger } from '../../utils/logger';
+import { getMockSubscriptionPlans, setMockSubscriptionPlans } from '../mock/fixtures/subscriptionFixtures';
 
 export interface VocabInput {
   id?: number;
@@ -421,7 +422,7 @@ export const adminApi = {
     } catch (e) {
       if (ENABLE_MOCK_DATA) {
         logger.warn('[adminApi] GET /admin/allSubscriptionPlans failed, using mock plans:', e);
-        return [...mockSubscriptionPlans];
+        return getMockSubscriptionPlans();
       }
       throw e;
     }
@@ -444,15 +445,16 @@ export const adminApi = {
       >('/admin/addSubscriptionPlan', payload);
       const raw = res.data;
       const created = raw && 'data' in raw && raw.data ? raw.data : (raw as SubscriptionPlanAdminResponse);
-      mockSubscriptionPlans = [...mockSubscriptionPlans, created];
+      setMockSubscriptionPlans([...getMockSubscriptionPlans(), created]);
       return created;
     } catch (e) {
       if (!ENABLE_MOCK_DATA) throw e;
       logger.warn('[adminApi] POST /admin/addSubscriptionPlan failed, using local fallback:', e);
     }
+    const existing = getMockSubscriptionPlans();
     const nextId =
-      mockSubscriptionPlans.length > 0
-        ? Math.max(...mockSubscriptionPlans.map((p) => p.subscriptionPlanId)) + 1
+      existing.length > 0
+        ? Math.max(...existing.map((p) => p.subscriptionPlanId)) + 1
         : 1;
     const fallback: SubscriptionPlanAdminResponse = {
       subscriptionPlanId: nextId,
@@ -463,7 +465,7 @@ export const adminApi = {
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
-    mockSubscriptionPlans = [...mockSubscriptionPlans, fallback];
+    setMockSubscriptionPlans([...existing, fallback]);
     return fallback;
   },
 
@@ -487,15 +489,18 @@ export const adminApi = {
       });
       const raw = res.data;
       const updated = raw && 'data' in raw && raw.data ? raw.data : (raw as SubscriptionPlanAdminResponse);
-      mockSubscriptionPlans = mockSubscriptionPlans.map((p) =>
-        p.subscriptionPlanId === subscriptionPlanId ? updated : p
+      setMockSubscriptionPlans(
+        getMockSubscriptionPlans().map((p) =>
+          p.subscriptionPlanId === subscriptionPlanId ? updated : p
+        )
       );
       return updated;
     } catch (e) {
       if (!ENABLE_MOCK_DATA) throw e;
       logger.warn('[adminApi] PATCH /admin/updateSubscriptionPlan failed, using local fallback:', e);
     }
-    const existing = mockSubscriptionPlans.find((p) => p.subscriptionPlanId === subscriptionPlanId);
+    const current = getMockSubscriptionPlans();
+    const existing = current.find((p) => p.subscriptionPlanId === subscriptionPlanId);
     const updated: SubscriptionPlanAdminResponse = {
       subscriptionPlanId,
       planName: (payload.planName as string) ?? existing?.planName ?? 'Plan',
@@ -505,8 +510,8 @@ export const adminApi = {
       createdAt: existing?.createdAt ?? new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
-    mockSubscriptionPlans = mockSubscriptionPlans.map((p) =>
-      p.subscriptionPlanId === subscriptionPlanId ? updated : p
+    setMockSubscriptionPlans(
+      current.map((p) => (p.subscriptionPlanId === subscriptionPlanId ? updated : p))
     );
     return updated;
   },
@@ -519,47 +524,17 @@ export const adminApi = {
       await axiosInstance.delete('/admin/deleteSubscriptionPlan', {
         params: { subscriptionPlanId },
       });
-      mockSubscriptionPlans = mockSubscriptionPlans.filter(
-        (p) => p.subscriptionPlanId !== subscriptionPlanId
+      setMockSubscriptionPlans(
+        getMockSubscriptionPlans().filter((p) => p.subscriptionPlanId !== subscriptionPlanId)
       );
       return;
     } catch (e) {
       if (!ENABLE_MOCK_DATA) throw e;
       logger.warn('[adminApi] DELETE /admin/deleteSubscriptionPlan failed, using local fallback:', e);
     }
-    mockSubscriptionPlans = mockSubscriptionPlans.filter(
-      (p) => p.subscriptionPlanId !== subscriptionPlanId
+    setMockSubscriptionPlans(
+      getMockSubscriptionPlans().filter((p) => p.subscriptionPlanId !== subscriptionPlanId)
     );
   },
 };
-
-let mockSubscriptionPlans: SubscriptionPlanAdminResponse[] = [
-  {
-    subscriptionPlanId: 1,
-    planName: 'Explore More',
-    durationInMonths: 1,
-    planPrice: 100,
-    orderCount: 18,
-    createdAt: new Date().toISOString(),
-    updatedAt: new Date().toISOString(),
-  },
-  {
-    subscriptionPlanId: 2,
-    planName: 'Go Further',
-    durationInMonths: 3,
-    planPrice: 249,
-    orderCount: 42,
-    createdAt: new Date().toISOString(),
-    updatedAt: new Date().toISOString(),
-  },
-  {
-    subscriptionPlanId: 3,
-    planName: 'Master Vocabulary',
-    durationInMonths: 6,
-    planPrice: 399,
-    orderCount: 25,
-    createdAt: new Date().toISOString(),
-    updatedAt: new Date().toISOString(),
-  },
-];
 
