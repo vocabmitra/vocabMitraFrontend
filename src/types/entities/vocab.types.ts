@@ -28,6 +28,7 @@ export interface Vocab {
   meaning: string;
   example: string;
   message?: string | null; // Optional message / context note from backend DTO
+  isPremium?: boolean;  // Premium flag from backend DTO
   updatedAt: string;    // ISO string; this is last-EDITED, not created-at
 }
 

@@ -1,10 +1,11 @@
 import { NavLink, useNavigate } from 'react-router-dom';
-import { Sun, Moon, LogIn, LogOut, LayoutDashboard, Shield } from 'lucide-react';
+import { Sun, Moon, LogIn, LogOut, LayoutDashboard, Shield, Crown } from 'lucide-react';
 import { useState } from 'react';
 import { useThemeStore } from '../../store/useThemeStore';
 import { useAuthStore } from '../../store/useAuthStore';
 import { useUIStore } from '../../store/useUIStore';
 import { AUTH_TOKEN_KEY } from '../../utils/constants';
+import { isAdminRole, isSubscribedRole } from '../../types';
 
 export function Navbar() {
   const { theme, toggleTheme } = useThemeStore();
@@ -35,8 +36,8 @@ export function Navbar() {
           : 'U'
     : 'U';
 
-  const userRole = user?.role ? String(user.role).toUpperCase() : '';
-  const isAdmin = userRole === 'ADMIN' || userRole === 'ROLE_ADMIN';
+  const isAdmin = isAdminRole(user?.role);
+  const isSubscribed = isSubscribedRole(user?.role);
 
   const handleLogout = () => {
     logout();
@@ -81,6 +82,7 @@ export function Navbar() {
             : [
                 { to: '/', label: 'Home' },
                 { to: '/vocabulary', label: 'Vocabulary' },
+                { to: '/plans', label: 'Plans' },
                 ...(isLoggedIn ? [{ to: '/profile', label: 'Profile' }] : []),
               ]
           ).map(({ to, label }) => (
@@ -138,8 +140,14 @@ export function Navbar() {
                     role="menu"
                   >
                     <div className="px-3 pt-2 pb-2.5 border-b border-line mb-1">
-                      <div className="font-bricolage font-semibold text-[15px] text-ink">
-                        {displayName}
+                      <div className="flex items-center gap-1.5 font-bricolage font-semibold text-[15px] text-ink">
+                        <span>{displayName}</span>
+                        {isSubscribed && (
+                          <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-orange-500/15 text-orange-500 font-inter text-[10px] font-extrabold uppercase tracking-wide">
+                            <Crown size={10} className="fill-orange-500" />
+                            Pro
+                          </span>
+                        )}
                       </div>
                       <div className="font-space text-[11px] text-ink-soft">
                         {displayUsername}

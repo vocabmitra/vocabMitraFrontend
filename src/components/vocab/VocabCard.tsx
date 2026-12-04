@@ -1,3 +1,4 @@
+import { Crown } from 'lucide-react';
 import type { VocabCard as VocabCardType } from '../../types';
 import { BookmarkToggleButton } from './BookmarkToggleButton';
 
@@ -30,8 +31,9 @@ export function VocabCard({ vocabCard, onClick }: VocabCardProps) {
       : vocabCard) as any;
 
   const wordTitle = vocabObj?.vocab || vocabObj?.word || 'WORD';
-  const meaningText = vocabObj?.meaning || 'No description available.';
+  const meaningText = vocabObj?.meaning || (vocabObj?.isPremium ? 'Unlock Vocab Mitra Pro to view full meaning & mnemonic.' : 'No description available.');
   const isBookmarked = Boolean(vocabCard?.isBookmarked ?? (vocabCard as any)?.bookmarked);
+  const isPremiumWord = Boolean(vocabObj?.isPremium);
 
   // Use example if available, fallback to trick or first synonym
   const exampleText = vocabObj?.example || vocabObj?.trick || vocabObj?.mnemonics || vocabObj?.synonyms?.[0];
@@ -62,9 +64,17 @@ export function VocabCard({ vocabCard, onClick }: VocabCardProps) {
       {/* Top Section: Title & Bookmark */}
       <div className="flex items-start justify-between relative z-10 gap-3">
         <div className="flex flex-col pr-1 pt-1">
-          <h3 className="font-bricolage text-[20px] sm:text-[22px] font-bold text-ink leading-tight tracking-tight uppercase">
-            {wordTitle}
-          </h3>
+          <div className="flex items-center gap-2 flex-wrap">
+            <h3 className="font-bricolage text-[20px] sm:text-[22px] font-bold text-ink leading-tight tracking-tight uppercase">
+              {wordTitle}
+            </h3>
+            {isPremiumWord && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-orange-500/15 text-[#ea580c] dark:text-orange-400 font-inter text-[10px] font-extrabold uppercase tracking-wider">
+                <Crown size={10} className="fill-current" />
+                Pro
+              </span>
+            )}
+          </div>
           <p className="font-inter text-[14px] text-ink-soft leading-snug mt-2 line-clamp-2 pr-4">
             {meaningText}
           </p>

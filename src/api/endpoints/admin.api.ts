@@ -1,5 +1,9 @@
 import axiosInstance from '../axiosInstance';
-import type { Vocab } from '../../types';
+import type {
+  Vocab,
+  SubscriptionPlanAdminRequest,
+  SubscriptionPlanAdminResponse,
+} from '../../types';
 import { ENABLE_MOCK_DATA } from '../../utils/constants';
 import { logger } from '../../utils/logger';
 
@@ -12,6 +16,7 @@ export interface VocabInput {
   meaning: string;
   example: string;
   message?: string;
+  isPremium?: boolean;
 }
 
 export interface AdminCategoryItem {
@@ -149,6 +154,7 @@ export const adminApi = {
         meaning: item.meaning || '',
         example: item.example || '',
         message: item.message ?? undefined,
+        isPremium: Boolean(item.isPremium),
         updatedAt: item.updatedAt ? String(item.updatedAt) : new Date().toISOString(),
       }));
 
@@ -208,6 +214,7 @@ export const adminApi = {
       meaning: String(input.meaning || '').trim(),
       example: String(input.example || '').trim(),
       message: input.message ? String(input.message).trim() : '',
+      isPremium: Boolean(input.isPremium),
     };
 
     try {
@@ -223,6 +230,7 @@ export const adminApi = {
           meaning: String(created.meaning ?? payload.meaning),
           example: String(created.example ?? payload.example),
           message: created.message ?? payload.message ?? undefined,
+          isPremium: Boolean(created.isPremium ?? payload.isPremium),
           updatedAt: created.updatedAt ? String(created.updatedAt) : new Date().toISOString(),
         };
         mockVocabs = [newVocab, ...mockVocabs];
@@ -245,6 +253,7 @@ export const adminApi = {
       meaning: payload.meaning,
       example: payload.example,
       message: payload.message || undefined,
+      isPremium: payload.isPremium,
       updatedAt: new Date().toISOString(),
     };
     mockVocabs = [newVocab, ...mockVocabs];
@@ -253,7 +262,7 @@ export const adminApi = {
 
   updateVocab: async (id: number, input: VocabInput): Promise<Vocab & { message?: string }> => {
     // Only send fields supported by Spring Boot switch statement (do NOT include 'id' in body)
-    const payload: Record<string, string> = {
+    const payload: Record<string, string | boolean> = {
       vocab: String(input.vocab || '').trim(),
       vocabType: String(input.vocabType || 'WORD').toUpperCase().trim(),
       useCaseTag: String(input.useCaseTag || '').trim(),
@@ -261,6 +270,7 @@ export const adminApi = {
       meaning: String(input.meaning || '').trim(),
       example: String(input.example || '').trim(),
       message: String(input.message || '').trim(),
+      isPremium: Boolean(input.isPremium),
     };
 
     try {
@@ -278,6 +288,7 @@ export const adminApi = {
           meaning: String(updated.meaning ?? payload.meaning),
           example: String(updated.example ?? payload.example),
           message: updated.message ?? payload.message ?? undefined,
+          isPremium: Boolean(updated.isPremium ?? payload.isPremium),
           updatedAt: updated.updatedAt ? String(updated.updatedAt) : new Date().toISOString(),
         };
         const idx = mockVocabs.findIndex((v) => v.id === id);
@@ -295,13 +306,14 @@ export const adminApi = {
     if (idx === -1) {
       const fallbackItem = {
         id,
-        vocab: payload.vocab,
+        vocab: String(payload.vocab),
         vocabType: payload.vocabType as any,
-        useCaseTag: payload.useCaseTag,
-        trick: payload.trick,
-        meaning: payload.meaning,
-        example: payload.example,
-        message: payload.message || undefined,
+        useCaseTag: String(payload.useCaseTag),
+        trick: String(payload.trick),
+        meaning: String(payload.meaning),
+        example: String(payload.example),
+        message: payload.message ? String(payload.message) : undefined,
+        isPremium: Boolean(payload.isPremium),
         updatedAt: new Date().toISOString(),
       };
       return fallbackItem;
@@ -309,13 +321,14 @@ export const adminApi = {
 
     const updated = {
       ...mockVocabs[idx],
-      vocab: payload.vocab,
+      vocab: String(payload.vocab),
       vocabType: payload.vocabType as any,
-      useCaseTag: payload.useCaseTag,
-      trick: payload.trick,
-      meaning: payload.meaning,
-      example: payload.example,
-      message: payload.message || undefined,
+      useCaseTag: String(payload.useCaseTag),
+      trick: String(payload.trick),
+      meaning: String(payload.meaning),
+      example: String(payload.example),
+      message: payload.message ? String(payload.message) : undefined,
+      isPremium: Boolean(payload.isPremium),
       updatedAt: new Date().toISOString(),
     };
     mockVocabs[idx] = updated;
@@ -383,5 +396,170 @@ export const adminApi = {
     mockUseCaseTags = mockUseCaseTags.filter((item) => item.id !== id);
     return true;
   },
+
+  // --- Subscription Plans CRUD ---
+  /**
+   * GET /admin/allSubscriptionPlans
+   */
+  getSubscriptionPlans: async (): Promise<SubscriptionPlanAdminResponse[]> => {
+    try {
+      const res = await axiosInstance.get<
+        SubscriptionPlanAdminResponse[] | { data?: SubscriptionPlanAdminResponse[] }
+      >('/admin/allSubscriptionPlans');
+      const raw = res.data;
+      const list = Array.isArray(raw) ? raw : Array.isArray(raw?.data) ? raw.data : [];
+      return list.map((p) => ({
+        subscriptionPlanId: Number(p.subscriptionPlanId),
+        planName: String(p.planName || ''),
+        durationInMonths: Number(p.durationInMonths),
+        planPrice: Number(p.planPrice),
+        orderCount: p.orderCount !== undefined ? Number(p.orderCount) : 0,
+        createdAt: p.createdAt,
+        updatedAt: p.updatedAt,
+        updatedByAdmin: p.updatedByAdmin,
+      }));
+    } catch (e) {
+      if (ENABLE_MOCK_DATA) {
+        logger.warn('[adminApi] GET /admin/allSubscriptionPlans failed, using mock plans:', e);
+        return [...mockSubscriptionPlans];
+      }
+      throw e;
+    }
+  },
+
+  /**
+   * POST /admin/addSubscriptionPlan
+   */
+  addSubscriptionPlan: async (
+    input: SubscriptionPlanAdminRequest
+  ): Promise<SubscriptionPlanAdminResponse> => {
+    const payload: SubscriptionPlanAdminRequest = {
+      planName: input.planName.trim(),
+      durationInMonths: Number(input.durationInMonths),
+      planPrice: Number(input.planPrice),
+    };
+    try {
+      const res = await axiosInstance.post<
+        SubscriptionPlanAdminResponse | { data?: SubscriptionPlanAdminResponse }
+      >('/admin/addSubscriptionPlan', payload);
+      const raw = res.data;
+      const created = raw && 'data' in raw && raw.data ? raw.data : (raw as SubscriptionPlanAdminResponse);
+      mockSubscriptionPlans = [...mockSubscriptionPlans, created];
+      return created;
+    } catch (e) {
+      if (!ENABLE_MOCK_DATA) throw e;
+      logger.warn('[adminApi] POST /admin/addSubscriptionPlan failed, using local fallback:', e);
+    }
+    const nextId =
+      mockSubscriptionPlans.length > 0
+        ? Math.max(...mockSubscriptionPlans.map((p) => p.subscriptionPlanId)) + 1
+        : 1;
+    const fallback: SubscriptionPlanAdminResponse = {
+      subscriptionPlanId: nextId,
+      planName: payload.planName,
+      durationInMonths: payload.durationInMonths,
+      planPrice: payload.planPrice,
+      orderCount: 0,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    mockSubscriptionPlans = [...mockSubscriptionPlans, fallback];
+    return fallback;
+  },
+
+  /**
+   * PATCH /admin/updateSubscriptionPlan?subscriptionPlanId={id}
+   */
+  updateSubscriptionPlan: async (
+    subscriptionPlanId: number,
+    updates: Partial<SubscriptionPlanAdminRequest>
+  ): Promise<SubscriptionPlanAdminResponse> => {
+    const payload: Record<string, string | number> = {};
+    if (updates.planName !== undefined) payload.planName = updates.planName.trim();
+    if (updates.durationInMonths !== undefined) payload.durationInMonths = Number(updates.durationInMonths);
+    if (updates.planPrice !== undefined) payload.planPrice = Number(updates.planPrice);
+
+    try {
+      const res = await axiosInstance.patch<
+        SubscriptionPlanAdminResponse | { data?: SubscriptionPlanAdminResponse }
+      >('/admin/updateSubscriptionPlan', payload, {
+        params: { subscriptionPlanId },
+      });
+      const raw = res.data;
+      const updated = raw && 'data' in raw && raw.data ? raw.data : (raw as SubscriptionPlanAdminResponse);
+      mockSubscriptionPlans = mockSubscriptionPlans.map((p) =>
+        p.subscriptionPlanId === subscriptionPlanId ? updated : p
+      );
+      return updated;
+    } catch (e) {
+      if (!ENABLE_MOCK_DATA) throw e;
+      logger.warn('[adminApi] PATCH /admin/updateSubscriptionPlan failed, using local fallback:', e);
+    }
+    const existing = mockSubscriptionPlans.find((p) => p.subscriptionPlanId === subscriptionPlanId);
+    const updated: SubscriptionPlanAdminResponse = {
+      subscriptionPlanId,
+      planName: (payload.planName as string) ?? existing?.planName ?? 'Plan',
+      durationInMonths: (payload.durationInMonths as number) ?? existing?.durationInMonths ?? 1,
+      planPrice: (payload.planPrice as number) ?? existing?.planPrice ?? 100,
+      orderCount: existing?.orderCount ?? 0,
+      createdAt: existing?.createdAt ?? new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    mockSubscriptionPlans = mockSubscriptionPlans.map((p) =>
+      p.subscriptionPlanId === subscriptionPlanId ? updated : p
+    );
+    return updated;
+  },
+
+  /**
+   * DELETE /admin/deleteSubscriptionPlan?subscriptionPlanId={id}
+   */
+  deleteSubscriptionPlan: async (subscriptionPlanId: number): Promise<void> => {
+    try {
+      await axiosInstance.delete('/admin/deleteSubscriptionPlan', {
+        params: { subscriptionPlanId },
+      });
+      mockSubscriptionPlans = mockSubscriptionPlans.filter(
+        (p) => p.subscriptionPlanId !== subscriptionPlanId
+      );
+      return;
+    } catch (e) {
+      if (!ENABLE_MOCK_DATA) throw e;
+      logger.warn('[adminApi] DELETE /admin/deleteSubscriptionPlan failed, using local fallback:', e);
+    }
+    mockSubscriptionPlans = mockSubscriptionPlans.filter(
+      (p) => p.subscriptionPlanId !== subscriptionPlanId
+    );
+  },
 };
+
+let mockSubscriptionPlans: SubscriptionPlanAdminResponse[] = [
+  {
+    subscriptionPlanId: 1,
+    planName: 'Explore More',
+    durationInMonths: 1,
+    planPrice: 100,
+    orderCount: 18,
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  },
+  {
+    subscriptionPlanId: 2,
+    planName: 'Go Further',
+    durationInMonths: 3,
+    planPrice: 249,
+    orderCount: 42,
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  },
+  {
+    subscriptionPlanId: 3,
+    planName: 'Master Vocabulary',
+    durationInMonths: 6,
+    planPrice: 399,
+    orderCount: 25,
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  },
+];
 

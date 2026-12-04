@@ -1,3 +1,4 @@
+import { Crown } from 'lucide-react';
 import type { VocabCard as VocabCardType } from '../../types';
 import { BookmarkToggleButton } from './BookmarkToggleButton';
 
@@ -74,9 +75,17 @@ export function ShrinkVocabCard({ vocabCard, tag, onClick }: ShrinkVocabCardProp
     >
       {/* ── Top Row: Tag Pill Left & Bookmark Right ── */}
       <div className="flex items-center justify-between z-10 w-full">
-        <span className={`px-3 py-1 rounded-full font-inter font-extrabold text-[11px] tracking-wide uppercase ${theme.tagBg}`}>
-          {displayTag}
-        </span>
+        <div className="flex items-center gap-1.5">
+          <span className={`px-3 py-1 rounded-full font-inter font-extrabold text-[11px] tracking-wide uppercase ${theme.tagBg}`}>
+            {displayTag}
+          </span>
+          {vocabObj?.isPremium && (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-orange-500/15 text-[#ea580c] dark:text-orange-400 font-inter text-[10px] font-extrabold uppercase">
+              <Crown size={10} className="fill-current" />
+              Pro
+            </span>
+          )}
+        </div>
 
         <div onClick={(e) => e.stopPropagation()}>
           {vocabObj?.id && (

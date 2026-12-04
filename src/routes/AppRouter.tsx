@@ -8,6 +8,7 @@ import { AnimatedBackground } from '../components/ui/AnimatedBackground';
 // Lazy load pages for code splitting
 const HomePage = lazy(() => import('../pages/HomePage'));
 const VocabPage = lazy(() => import('../pages/VocabPage'));
+const PlansPage = lazy(() => import('../pages/PlansPage'));
 const AuthPage = lazy(() => import('../pages/AuthPage'));
 const ProfileLayout = lazy(() => import('../components/layout/ProfileLayout'));
 const DashboardView = lazy(() => import('../pages/profile/DashboardView'));
@@ -99,6 +100,14 @@ export function AppRouter() {
               </NonAdminRoute>
             }
           />
+          <Route
+            path="/plans"
+            element={
+              <NonAdminRoute>
+                <PlansPage />
+              </NonAdminRoute>
+            }
+          />
 
           {/* Auth — redirect away if already logged in */}
           <Route
@@ -125,6 +134,7 @@ export function AppRouter() {
             <Route path="learned" element={<ProgressView />} />
             <Route path="exam-focus" element={<CuetFocusPage />} />
             <Route path="cuet-focus" element={<Navigate to="/profile/exam-focus" replace />} />
+            <Route path="plans" element={<Navigate to="/plans" replace />} />
             <Route path="settings" element={<SettingsPage />} />
           </Route>
 

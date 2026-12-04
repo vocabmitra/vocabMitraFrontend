@@ -24,3 +24,7 @@ export const AUTH_USER_KEY = 'vv-auth-user';
 /** App name — set VITE_APP_NAME in .env to override */
 export const APP_NAME =
   import.meta.env.VITE_APP_NAME ?? 'Vocab Mitra';
+
+/** Razorpay public Key ID — set VITE_RAZORPAY_KEY_ID in .env */
+export const RAZORPAY_KEY_ID =
+  import.meta.env.VITE_RAZORPAY_KEY_ID ?? '';

@@ -176,6 +176,7 @@ export const vocabApi = {
         meaning: vocabObj.meaning || '',
         example: vocabObj.example || '',
         message: vocabObj.message ?? null,
+        isPremium: Boolean(vocabObj.isPremium),
         updatedAt: vocabObj.updatedAt ? String(vocabObj.updatedAt) : '',
       };
 
@@ -248,6 +249,7 @@ export const vocabApi = {
         meaning: vocabObj.meaning || '',
         example: vocabObj.example || '',
         message: vocabObj.message ?? null,
+        isPremium: Boolean(vocabObj.isPremium),
         updatedAt: vocabObj.updatedAt ? String(vocabObj.updatedAt) : '',
       };
 
@@ -349,6 +351,7 @@ export const vocabApi = {
         meaning: vocabObj.meaning || '',
         example: vocabObj.example || '',
         message: vocabObj.message ?? null,
+        isPremium: Boolean(vocabObj.isPremium),
         updatedAt: vocabObj.updatedAt ? String(vocabObj.updatedAt) : '',
       };
 

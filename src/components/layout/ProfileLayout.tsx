@@ -32,10 +32,89 @@ const NAV_SECTIONS = [
   }
 ];
 
-export default function ProfileLayout() {
-  const { setProfile, logout } = useAuthStore();
+export function ProfileSidebar() {
+  const { logout } = useAuthStore();
   const { addToast } = useUIStore();
   const navigate = useNavigate();
+
+  const handleLogout = () => {
+    logout();
+    addToast('Signed out. See you soon!', 'info');
+    navigate('/');
+  };
+
+  return (
+    <aside
+      className="hidden md:flex w-[260px] lg:w-[280px] shrink-0 border-r border-black/5 dark:border-white/10 py-8 pr-6 pl-4 sm:pl-6 md:pl-8 flex-col sticky top-[80px] h-[calc(100vh-80px)] overflow-y-auto bg-[#fdfbf7] dark:bg-[#141416]"
+    >
+      {/* Nav items */}
+      <nav className="flex-1 flex flex-col gap-6" aria-label="Profile navigation">
+        {NAV_SECTIONS.map((section, idx) => (
+          <div key={idx} className="flex flex-col gap-1.5">
+            {section.title && (
+              <h4 className="text-[11px] font-inter font-bold text-[#64748b] dark:text-[#a1a1aa] tracking-widest uppercase mb-1 px-3">
+                {section.title}
+              </h4>
+            )}
+            {section.items.map((item) => {
+              const Icon = item.icon;
+              return (
+                <NavLink
+                  key={item.to}
+                  to={item.to}
+                  end={item.end}
+                  className={({ isActive }) =>
+                    `flex items-center gap-3.5 px-3 py-3 rounded-[12px] text-[15px] font-inter transition-all duration-200 no-underline group ${isActive
+                      ? 'font-bold text-[#ea580c] dark:text-orange-400 bg-[#ffedd5] dark:bg-orange-500/15'
+                      : 'font-medium text-[#0f172a] dark:text-[#f8fafc] hover:bg-black/5 dark:hover:bg-white/5'
+                    }`
+                  }
+                >
+                  {({ isActive }) => (
+                    <>
+                      <Icon
+                        size={20}
+                        className={`transition-colors ${isActive ? 'text-[#ea580c] dark:text-orange-400' : item.iconColor}`}
+                        fill={item.fill ? "currentColor" : "none"}
+                        strokeWidth={item.fill ? 1.5 : 2}
+                      />
+                      {item.label}
+                    </>
+                  )}
+                </NavLink>
+              );
+            })}
+          </div>
+        ))}
+      </nav>
+
+      {/* Bottom Sidebar Elements */}
+      <div className="mt-8 flex flex-col gap-4">
+        {/* Help & Feedback */}
+        <div className="flex flex-col gap-1">
+          <button className="flex items-center gap-3 px-3 py-2 rounded-[10px] text-[14px] font-inter font-medium text-[#64748b] dark:text-ink-soft bg-transparent border-none cursor-pointer hover:bg-black/5 dark:hover:bg-white/5 hover:text-[#0f172a] dark:hover:text-[#f8fafc] text-left transition-colors">
+            <HelpCircle size={18} />
+            Help
+          </button>
+          <button className="flex items-center gap-3 px-3 py-2 rounded-[10px] text-[14px] font-inter font-medium text-[#64748b] dark:text-ink-soft bg-transparent border-none cursor-pointer hover:bg-black/5 dark:hover:bg-white/5 hover:text-[#0f172a] dark:hover:text-[#f8fafc] text-left transition-colors">
+            <MessageSquare size={18} />
+            Feedback
+          </button>
+          <button
+            onClick={handleLogout}
+            className="flex items-center gap-3 px-3 py-2 rounded-[10px] text-[14px] font-inter font-medium text-[#64748b] dark:text-ink-soft bg-transparent border-none cursor-pointer hover:bg-red-50 dark:hover:bg-rose-950/30 hover:text-red-500 dark:hover:text-rose-400 text-left transition-colors"
+          >
+            <LogOut size={18} />
+            Log out
+          </button>
+        </div>
+      </div>
+    </aside>
+  );
+}
+
+export default function ProfileLayout() {
+  const { setProfile } = useAuthStore();
 
   useEffect(() => {
     let isMounted = true;
@@ -53,85 +132,13 @@ export default function ProfileLayout() {
     return () => { isMounted = false; };
   }, [setProfile]);
 
-  const handleLogout = () => {
-    logout();
-    addToast('Signed out. See you soon!', 'info');
-    navigate('/');
-  };
-
   return (
     <>
       <Navbar />
       <div className="w-full">
         <div className="w-full max-w-[1500px] mx-auto flex flex-col md:flex-row min-h-[calc(100vh-80px)]">
           {/* Desktop Sidebar */}
-          <aside
-            className="hidden md:flex w-[260px] lg:w-[280px] shrink-0 border-r border-black/5 dark:border-white/10 py-8 pr-6 pl-4 sm:pl-6 md:pl-8 flex-col sticky top-[80px] h-[calc(100vh-80px)] overflow-y-auto bg-[#fdfbf7] dark:bg-[#141416]"
-          >
-            {/* Nav items */}
-            <nav className="flex-1 flex flex-col gap-6" aria-label="Profile navigation">
-              {NAV_SECTIONS.map((section, idx) => (
-                <div key={idx} className="flex flex-col gap-1.5">
-                  {section.title && (
-                    <h4 className="text-[11px] font-inter font-bold text-[#64748b] dark:text-[#a1a1aa] tracking-widest uppercase mb-1 px-3">
-                      {section.title}
-                    </h4>
-                  )}
-                  {section.items.map((item) => {
-                    const Icon = item.icon;
-                    return (
-                      <NavLink
-                        key={item.to}
-                        to={item.to}
-                        end={item.end}
-                        className={({ isActive }) =>
-                          `flex items-center gap-3.5 px-3 py-3 rounded-[12px] text-[15px] font-inter transition-all duration-200 no-underline group ${isActive
-                            ? 'font-bold text-[#ea580c] dark:text-orange-400 bg-[#ffedd5] dark:bg-orange-500/15'
-                            : 'font-medium text-[#0f172a] dark:text-[#f8fafc] hover:bg-black/5 dark:hover:bg-white/5'
-                          }`
-                        }
-                      >
-                        {({ isActive }) => (
-                          <>
-                            <Icon
-                              size={20}
-                              className={`transition-colors ${isActive ? 'text-[#ea580c] dark:text-orange-400' : item.iconColor}`}
-                              fill={item.fill ? "currentColor" : "none"}
-                              strokeWidth={item.fill ? 1.5 : 2}
-                            />
-                            {item.label}
-                          </>
-                        )}
-                      </NavLink>
-                    );
-                  })}
-                </div>
-              ))}
-            </nav>
-
-            {/* Bottom Sidebar Elements */}
-            <div className="mt-8 flex flex-col gap-4">
-
-              {/* Help & Feedback */}
-              <div className="flex flex-col gap-1">
-                <button className="flex items-center gap-3 px-3 py-2 rounded-[10px] text-[14px] font-inter font-medium text-[#64748b] dark:text-ink-soft bg-transparent border-none cursor-pointer hover:bg-black/5 dark:hover:bg-white/5 hover:text-[#0f172a] dark:hover:text-[#f8fafc] text-left transition-colors">
-                  <HelpCircle size={18} />
-                  Help
-                </button>
-                <button className="flex items-center gap-3 px-3 py-2 rounded-[10px] text-[14px] font-inter font-medium text-[#64748b] dark:text-ink-soft bg-transparent border-none cursor-pointer hover:bg-black/5 dark:hover:bg-white/5 hover:text-[#0f172a] dark:hover:text-[#f8fafc] text-left transition-colors">
-                  <MessageSquare size={18} />
-                  Feedback
-                </button>
-                <button
-                  onClick={handleLogout}
-                  className="flex items-center gap-3 px-3 py-2 rounded-[10px] text-[14px] font-inter font-medium text-[#64748b] dark:text-ink-soft bg-transparent border-none cursor-pointer hover:bg-red-50 dark:hover:bg-rose-950/30 hover:text-red-500 dark:hover:text-rose-400 text-left transition-colors"
-                >
-                  <LogOut size={18} />
-                  Log out
-                </button>
-              </div>
-            </div>
-          </aside>
+          <ProfileSidebar />
 
           {/* ─── Main content area ─── */}
           <main className="flex-1 py-8 md:pl-8 overflow-y-auto min-w-0">

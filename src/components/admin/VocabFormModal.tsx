@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { X, Sparkles, AlertCircle, Check } from 'lucide-react';
+import { X, Sparkles, AlertCircle, Check, Crown } from 'lucide-react';
 import type { VocabInput, AdminCategoryItem } from '../../api/endpoints/admin.api';
 import { VOCAB_TYPES, USE_CASE_TAGS } from '../../types/entities/vocab.types';
 
@@ -30,6 +30,7 @@ export function VocabFormModal({
   const [trick, setTrick] = useState('');
   const [example, setExample] = useState('');
   const [message, setMessage] = useState('');
+  const [isPremium, setIsPremium] = useState(false);
 
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -54,6 +55,7 @@ export function VocabFormModal({
       setTrick(initialData.trick || '');
       setExample(initialData.example || '');
       setMessage(initialData.message || '');
+      setIsPremium(Boolean(initialData.isPremium));
     } else {
       setVocab('');
       setVocabType('WORD');
@@ -63,6 +65,7 @@ export function VocabFormModal({
       setTrick('');
       setExample('');
       setMessage('');
+      setIsPremium(false);
     }
     setError(null);
   }, [initialData, isOpen, vocabTypes, useCaseTags]);
@@ -144,6 +147,7 @@ export function VocabFormModal({
         trick: trimmedTrick,
         example: trimmedExample,
         message: trimmedMessage || undefined,
+        isPremium,
       });
       onClose();
     } catch (err: any) {
@@ -302,6 +306,23 @@ export function VocabFormModal({
                   className="w-full bg-cream rounded-xl py-2.5 px-4 text-sm text-ink border border-black/10 dark:border-white/10 focus:outline-none focus:ring-2 focus:ring-orange-500/40 transition-all placeholder:text-ink-soft/50"
                 />
               </div>
+
+              {/* Premium Entry Toggle */}
+              <label className="flex items-center justify-between gap-3 p-3.5 rounded-xl bg-cream border border-black/10 dark:border-white/10 cursor-pointer">
+                <div className="flex items-center gap-2.5">
+                  <Crown size={16} className="text-orange-500 shrink-0" />
+                  <div>
+                    <div className="text-xs font-bold text-ink">Premium Vocabulary Entry</div>
+                    <div className="text-[11px] text-ink-soft">Requires active subscription to unlock full details</div>
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={isPremium}
+                  onChange={(e) => setIsPremium(e.target.checked)}
+                  className="w-4 h-4 accent-orange-500 cursor-pointer"
+                />
+              </label>
             </div>
 
             {/* RIGHT COLUMN: Content Definitions & Memory Aids */}

@@ -17,11 +17,13 @@ import {
   RefreshCw,
   ChevronLeft,
   ChevronRight,
+  Crown,
 } from 'lucide-react';
 import { adminApi, type VocabInput, type AdminCategoryItem } from '../../api/endpoints/admin.api';
-import type { Vocab } from '../../types';
+import type { Vocab, SubscriptionPlanAdminResponse } from '../../types';
 import { VocabFormModal } from '../../components/admin/VocabFormModal';
 import { CategoryTagManager } from '../../components/admin/CategoryTagManager';
+import { SubscriptionPlanManager } from '../../components/admin/SubscriptionPlanManager';
 import { OpenVocabCard } from '../../components/vocab/OpenVocabCard';
 import { useUIStore } from '../../store/useUIStore';
 
@@ -29,12 +31,13 @@ export default function AdminDashboardPage() {
   const addToast = useUIStore((s) => s.addToast);
   const navigate = useNavigate();
 
-  const [activeTab, setActiveTab] = useState<'library' | 'taxonomy'>('library');
+  const [activeTab, setActiveTab] = useState<'library' | 'taxonomy' | 'plans'>('library');
 
   // Data states
   const [vocabs, setVocabs] = useState<(Vocab & { message?: string })[]>([]);
   const [vocabTypes, setVocabTypes] = useState<AdminCategoryItem[]>([]);
   const [useCaseTags, setUseCaseTags] = useState<AdminCategoryItem[]>([]);
+  const [subscriptionPlans, setSubscriptionPlans] = useState<SubscriptionPlanAdminResponse[]>([]);
   const [isLoading, setIsLoading] = useState(true);
 
   // Pagination states
@@ -74,8 +77,10 @@ export default function AdminDashboardPage() {
       }
       const tList = await adminApi.getVocabTypes();
       const tagList = await adminApi.getUseCaseTags();
+      const planList = await adminApi.getSubscriptionPlans();
       setVocabTypes(tList);
       setUseCaseTags(tagList);
+      setSubscriptionPlans(planList);
     } catch (err: any) {
       const status = err?.response?.status;
       if (status === 403 || status === 401) {
@@ -267,6 +272,18 @@ export default function AdminDashboardPage() {
               <Layers size={16} />
               Categories & Taxonomy
             </button>
+
+            <button
+              onClick={() => setActiveTab('plans')}
+              className={`flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-bold transition-all cursor-pointer border-none ${
+                activeTab === 'plans'
+                  ? 'bg-orange-500 text-white shadow-[0_4px_15px_rgba(249,115,22,0.3)]'
+                  : 'bg-cream-card text-ink-soft hover:text-ink border border-black/5 dark:border-white/5'
+              }`}
+            >
+              <Crown size={16} />
+              Subscription Plans ({subscriptionPlans.length})
+            </button>
           </div>
 
           {/* ─── TAB 1: VOCABULARY LIBRARY ─── */}
@@ -357,7 +374,15 @@ export default function AdminDashboardPage() {
                             </td>
 
                             <td className="py-4 px-5 font-bricolage text-base font-bold text-ink">
-                              {item.vocab}
+                              <div className="flex items-center gap-2">
+                                <span>{item.vocab}</span>
+                                {item.isPremium && (
+                                  <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full bg-orange-500/15 text-orange-500 font-inter text-[10px] font-extrabold uppercase">
+                                    <Crown size={10} className="fill-orange-500" />
+                                    Pro
+                                  </span>
+                                )}
+                              </div>
                             </td>
 
                             <td className="py-4 px-5">
@@ -407,6 +432,7 @@ export default function AdminDashboardPage() {
                                       meaning: item.meaning,
                                       example: item.example,
                                       message: item.message,
+                                      isPremium: item.isPremium,
                                     });
                                     setIsFormModalOpen(true);
                                   }}
@@ -511,6 +537,14 @@ export default function AdminDashboardPage() {
             <CategoryTagManager
               vocabTypes={vocabTypes}
               useCaseTags={useCaseTags}
+            />
+          )}
+
+          {/* ─── TAB 3: SUBSCRIPTION PLANS MANAGER ─── */}
+          {activeTab === 'plans' && (
+            <SubscriptionPlanManager
+              plans={subscriptionPlans}
+              onRefresh={() => loadData(page, pageSize)}
             />
           )}
         </div>

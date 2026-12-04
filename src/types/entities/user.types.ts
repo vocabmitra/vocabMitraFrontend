@@ -65,6 +65,19 @@ export interface AuthUser {
   email: string;
   role: RoleType;
   createdAt: string;
+  subscriptionEndDate?: string | null;
+}
+
+export function isSubscribedRole(role?: string | null): boolean {
+  if (!role) return false;
+  const upper = String(role).toUpperCase();
+  return upper === 'SUBSCRIBED_USER' || upper === 'ROLE_SUBSCRIBED_USER';
+}
+
+export function isAdminRole(role?: string | null): boolean {
+  if (!role) return false;
+  const upper = String(role).toUpperCase();
+  return upper === 'ADMIN' || upper === 'ROLE_ADMIN';
 }
 
 /**
