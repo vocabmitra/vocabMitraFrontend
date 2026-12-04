@@ -21,6 +21,7 @@ import { OpenVocabCard } from '../../components/vocab/OpenVocabCard';
 import { PracticeSessionLauncher } from '../../components/vocab/PracticeSessionLauncher';
 import type { VocabCard as VocabCardType } from '../../types';
 import { vocabApi } from '../../api/endpoints/vocab.api';
+import { logger } from '../../utils/logger';
 
 // ── Exam Categories ──
 const EXAM_CATEGORIES: ExamCategory[] = [
@@ -132,7 +133,7 @@ export default function CuetFocusPage() {
                 setCards(response.content || []);
                 setTotalPages(response.totalPages || 1);
             } catch (error) {
-                console.error('[ExamFocus] Failed to fetch vocabs:', error);
+                logger.error('[ExamFocus] Failed to fetch vocabs:', error);
                 setCards([]);
             } finally {
                 setIsLoading(false);

@@ -1,6 +1,7 @@
 import axios from 'axios';
-import { API_BASE_URL, AUTH_TOKEN_KEY, API_TIMEOUT } from '../utils/constants';
+import { API_BASE_URL, AUTH_TOKEN_KEY, AUTH_USER_KEY, API_TIMEOUT } from '../utils/constants';
 import { useAuthStore } from '../store/useAuthStore';
+import { isNonEmptyToken } from '../utils/jwt';
 
 const axiosInstance = axios.create({
   baseURL: API_BASE_URL,
@@ -20,26 +21,26 @@ axiosInstance.interceptors.request.use(
       return config;
     }
 
-    let token = localStorage.getItem(AUTH_TOKEN_KEY) || localStorage.getItem('vv-auth-token');
-    
-    if (!token || token === 'null' || token === 'undefined') {
+    let token: string | null = localStorage.getItem(AUTH_TOKEN_KEY);
+
+    if (!isNonEmptyToken(token)) {
       try {
         const storeToken = useAuthStore.getState()?.token;
-        if (storeToken) token = storeToken;
-      } catch (e) { /* ignore */ }
+        if (isNonEmptyToken(storeToken)) token = storeToken;
+      } catch { /* ignore */ }
     }
 
-    if (!token || token === 'null' || token === 'undefined') {
+    if (!isNonEmptyToken(token)) {
       try {
         const persisted = localStorage.getItem('vv-auth');
         if (persisted) {
           const parsed = JSON.parse(persisted);
-          if (parsed?.state?.token) token = parsed.state.token;
+          if (isNonEmptyToken(parsed?.state?.token)) token = parsed.state.token;
         }
-      } catch (e) { /* ignore */ }
+      } catch { /* ignore */ }
     }
 
-    if (token && token.trim() !== '' && token !== 'null' && token !== 'undefined') {
+    if (isNonEmptyToken(token)) {
       config.headers = config.headers || {};
       config.headers.Authorization = `Bearer ${token}`;
     }
@@ -71,10 +72,9 @@ axiosInstance.interceptors.response.use(
     if ((status === 401 || isTokenExpiredOn403) && !isAuthRequest) {
       try {
         useAuthStore.getState().logout();
-      } catch (e) {
+      } catch {
         localStorage.removeItem(AUTH_TOKEN_KEY);
-        localStorage.removeItem('vv-auth-token');
-        localStorage.removeItem('vv-auth-user');
+        localStorage.removeItem(AUTH_USER_KEY);
       }
 
       if (typeof window !== 'undefined' && window.location.pathname !== '/auth') {

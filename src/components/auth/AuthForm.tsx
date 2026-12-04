@@ -58,8 +58,10 @@ export function AuthForm({ defaultTab = 'signin', onSuccess }: AuthFormProps) {
   const { login } = useAuthStore();
   const { addToast } = useUIStore();
 
-  // Intended destination after login (from ProtectedRoute state)
-  const from = (location.state as { from?: { pathname: string } })?.from?.pathname ?? '/';
+  // Intended destination after login (from ProtectedRoute / useAuthGate state), validated as safe relative path
+  const rawFrom = (location.state as { from?: { pathname?: string; search?: string } })?.from;
+  const candidateFrom = rawFrom ? `${rawFrom.pathname ?? '/'}${rawFrom.search ?? ''}` : '/';
+  const from = candidateFrom.startsWith('/') && !candidateFrom.startsWith('//') ? candidateFrom : '/';
 
   /* ─── Login form ─── */
   const loginForm = useForm<LoginFields>({ resolver: zodResolver(loginSchema) });

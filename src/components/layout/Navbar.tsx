@@ -6,6 +6,7 @@ import { useAuthStore } from '../../store/useAuthStore';
 import { useUIStore } from '../../store/useUIStore';
 import { AUTH_TOKEN_KEY } from '../../utils/constants';
 import { isAdminRole, isSubscribedRole } from '../../types';
+import { isNonEmptyToken, isTokenExpired } from '../../utils/jwt';
 
 export function Navbar() {
   const { theme, toggleTheme } = useThemeStore();
@@ -14,8 +15,8 @@ export function Navbar() {
   const navigate = useNavigate();
   const [avatarMenuOpen, setAvatarMenuOpen] = useState(false);
 
-  const token = storeToken || localStorage.getItem(AUTH_TOKEN_KEY) || localStorage.getItem('vv-auth-token');
-  const hasValidToken = Boolean(token && token !== 'null' && token !== 'undefined' && token.trim() !== '');
+  const token = storeToken || localStorage.getItem(AUTH_TOKEN_KEY);
+  const hasValidToken = isNonEmptyToken(token) && !isTokenExpired(token);
   const isLoggedIn = hasValidToken && (isAuthenticated || Boolean(user));
 
   const displayName = user

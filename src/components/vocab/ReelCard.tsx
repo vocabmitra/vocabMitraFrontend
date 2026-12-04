@@ -146,15 +146,17 @@ export function ReelCard({ card, index }: ReelCardProps) {
     };
   }, [index]);
 
-  // Bold word helper inside example sentence
+  // Bold word helper inside example sentence (escapes regex metacharacters)
   const boldWord = (text: string, word: string) => {
     if (!text || !word) return <>{text}</>;
-    const regex = new RegExp(`(${word})`, 'gi');
+    const escaped = word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const regex = new RegExp(`(${escaped})`, 'gi');
     const parts = text.split(regex);
+    const wordLower = word.toLowerCase();
     return (
       <>
         {parts.map((part, i) =>
-          regex.test(part) ? <strong key={i}>{part}</strong> : part
+          part.toLowerCase() === wordLower ? <strong key={i}>{part}</strong> : part
         )}
       </>
     );

@@ -3,6 +3,9 @@ import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-route
 import { ProtectedRoute } from './ProtectedRoute';
 import { AdminRoute } from './AdminRoute';
 import { useAuthStore } from '../store/useAuthStore';
+import { AUTH_TOKEN_KEY } from '../utils/constants';
+import { isNonEmptyToken, isTokenExpired } from '../utils/jwt';
+import { isAdminRole } from '../types';
 import { AnimatedBackground } from '../components/ui/AnimatedBackground';
 
 // Lazy load pages for code splitting
@@ -41,11 +44,12 @@ function LoadingFallback() {
 function AuthRedirect({ children }: { children: React.ReactNode }) {
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   const user = useAuthStore((s) => s.user);
-  const roleUpper = user?.role ? String(user.role).toUpperCase() : '';
-  const isAdmin = roleUpper === 'ADMIN' || roleUpper === 'ROLE_ADMIN';
+  const storeToken = useAuthStore((s) => s.token);
+  const token = storeToken || localStorage.getItem(AUTH_TOKEN_KEY);
+  const hasValidSession = isNonEmptyToken(token) && !isTokenExpired(token) && (isAuthenticated || Boolean(user));
 
-  if (isAuthenticated) {
-    return <Navigate to={isAdmin ? '/admin' : '/profile'} replace />;
+  if (hasValidSession) {
+    return <Navigate to={isAdminRole(user?.role) ? '/admin' : '/profile'} replace />;
   }
   return <>{children}</>;
 }
@@ -62,8 +66,10 @@ function BackgroundManager() {
 function NonAdminRoute({ children }: { children: React.ReactNode }) {
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   const user = useAuthStore((s) => s.user);
-  const roleUpper = user?.role ? String(user.role).toUpperCase() : '';
-  const isAdmin = isAuthenticated && (roleUpper === 'ADMIN' || roleUpper === 'ROLE_ADMIN');
+  const storeToken = useAuthStore((s) => s.token);
+  const token = storeToken || localStorage.getItem(AUTH_TOKEN_KEY);
+  const hasValidSession = isNonEmptyToken(token) && !isTokenExpired(token) && (isAuthenticated || Boolean(user));
+  const isAdmin = hasValidSession && isAdminRole(user?.role);
 
   if (isAdmin) {
     return <Navigate to="/admin" replace />;
