@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from 'react';
 import { Volume2, Lightbulb, PenLine } from 'lucide-react';
-import type { VocabCard } from '../../types';
+import { formatVocabTypeLabel, type VocabCard } from '../../types';
 import { usePracticeStore } from '../../store/usePracticeStore';
 import { BookmarkToggleButton } from './BookmarkToggleButton';
 
@@ -281,7 +281,7 @@ export function ReelCard({ card, index }: ReelCardProps) {
                 </div>
                 {vocab.vocabType && (
                   <div className="font-inter text-[12px] text-[#64748b] mt-0.5">
-                    ({vocab.vocabType.toLowerCase()})
+                    ({formatVocabTypeLabel(vocab.vocabType).toLowerCase()})
                   </div>
                 )}
               </div>

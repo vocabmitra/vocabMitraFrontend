@@ -17,6 +17,7 @@ import {
   TrendingUp,
   Layers,
   Sliders,
+  Coins,
 } from 'lucide-react';
 import type { SubscriptionPlanAdminRequest, SubscriptionPlanAdminResponse } from '../../types';
 import { adminApi } from '../../api/endpoints/admin.api';
@@ -102,6 +103,7 @@ export function SubscriptionPlanManager({ plans, onRefresh }: SubscriptionPlanMa
   const [planName, setPlanName] = useState('');
   const [durationInMonths, setDurationInMonths] = useState('1');
   const [planPrice, setPlanPrice] = useState('100');
+  const [referralPointsRequired, setReferralPointsRequired] = useState('50');
 
   // Presentation & Pricing Model override fields
   const [subtitle, setSubtitle] = useState('');
@@ -133,6 +135,7 @@ export function SubscriptionPlanManager({ plans, onRefresh }: SubscriptionPlanMa
     setPlanName('');
     setDurationInMonths('1');
     setPlanPrice('100');
+    setReferralPointsRequired('50');
     const defaults = getDefaultMetaForDuration(1);
     setSubtitle(defaults.subtitle);
     setReferencePrice('');
@@ -153,6 +156,7 @@ export function SubscriptionPlanManager({ plans, onRefresh }: SubscriptionPlanMa
     setPlanName(plan.planName);
     setDurationInMonths(String(plan.durationInMonths));
     setPlanPrice(String(plan.planPrice));
+    setReferralPointsRequired(String(plan.referralPointsRequired ?? 50));
 
     setSubtitle(override.subtitle ?? defaults.subtitle);
     setReferencePrice(
@@ -214,6 +218,7 @@ export function SubscriptionPlanManager({ plans, onRefresh }: SubscriptionPlanMa
     const trimmedName = planName.trim();
     const duration = Number(durationInMonths);
     const price = Number(planPrice);
+    const pointsRequired = Number(referralPointsRequired);
 
     if (!trimmedName) {
       setFormError('Plan name is required.');
@@ -225,6 +230,10 @@ export function SubscriptionPlanManager({ plans, onRefresh }: SubscriptionPlanMa
     }
     if (Number.isNaN(price) || price < 100) {
       setFormError('Plan price must be at least ₹100.');
+      return;
+    }
+    if (!Number.isInteger(pointsRequired) || pointsRequired < 50) {
+      setFormError('Referral points required must be a whole number of at least 50.');
       return;
     }
 
@@ -243,6 +252,7 @@ export function SubscriptionPlanManager({ plans, onRefresh }: SubscriptionPlanMa
       planName: trimmedName,
       durationInMonths: duration,
       planPrice: price,
+      referralPointsRequired: pointsRequired,
     };
 
     setIsSubmitting(true);
@@ -523,10 +533,14 @@ export function SubscriptionPlanManager({ plans, onRefresh }: SubscriptionPlanMa
                   </div>
                 </div>
 
-                <div className="pt-3 border-t border-black/5 dark:border-white/10 flex items-center justify-between text-xs text-ink-soft">
+                <div className="pt-3 border-t border-black/5 dark:border-white/10 flex items-center justify-between gap-2 text-xs text-ink-soft flex-wrap">
                   <span className="inline-flex items-center gap-1.5 font-semibold">
                     <Calendar size={13} className="text-orange-500" />
                     {plan.durationInMonths} {plan.durationInMonths === 1 ? 'month' : 'months'}
+                  </span>
+                  <span className="inline-flex items-center gap-1 font-semibold text-orange-500">
+                    <Coins size={13} />
+                    {plan.referralPointsRequired ?? 50} pts
                   </span>
                   <span className="inline-flex items-center gap-1.5 font-semibold">
                     <ShoppingBag size={13} className="text-emerald-500" />
@@ -694,7 +708,7 @@ export function SubscriptionPlanManager({ plans, onRefresh }: SubscriptionPlanMa
                   Core Plan &amp; Pricing (Backend Database)
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                   <div className="sm:col-span-1 flex flex-col gap-1.5">
                     <label className="text-xs font-bold text-ink-soft">
                       Plan Name <span className="text-orange-500">*</span>
@@ -736,6 +750,21 @@ export function SubscriptionPlanManager({ plans, onRefresh }: SubscriptionPlanMa
                       step="1"
                       value={planPrice}
                       onChange={(e) => setPlanPrice(e.target.value)}
+                      required
+                      className="w-full bg-cream rounded-xl py-2.5 px-3.5 text-sm text-ink border border-black/10 dark:border-white/10 focus:outline-none focus:ring-2 focus:ring-orange-500/40"
+                    />
+                  </div>
+
+                  <div className="flex flex-col gap-1.5">
+                    <label className="text-xs font-bold text-ink-soft">
+                      Referral Points (Min 50)
+                    </label>
+                    <input
+                      type="number"
+                      min={50}
+                      step={1}
+                      value={referralPointsRequired}
+                      onChange={(e) => setReferralPointsRequired(e.target.value)}
                       required
                       className="w-full bg-cream rounded-xl py-2.5 px-3.5 text-sm text-ink border border-black/10 dark:border-white/10 focus:outline-none focus:ring-2 focus:ring-orange-500/40"
                     />
@@ -911,6 +940,7 @@ export function SubscriptionPlanManager({ plans, onRefresh }: SubscriptionPlanMa
                 planName: p.planName,
                 durationInMonths: p.durationInMonths,
                 planPrice: p.planPrice,
+                referralPointsRequired: p.referralPointsRequired ?? 50,
               }))}
             />
           </div>

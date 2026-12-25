@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { Check, Crown, Infinity as InfinityIcon, BookOpen, Sprout, Loader2, Sparkles, Calendar } from 'lucide-react';
+import { Check, Crown, Infinity as InfinityIcon, BookOpen, Sprout, Loader2, Sparkles, Calendar, Coins } from 'lucide-react';
 import { subscriptionApi } from '../../api/endpoints/subscription.api';
 import { authApi } from '../../api/endpoints/auth.api';
 import { useAuthStore } from '../../store/useAuthStore';
@@ -9,7 +9,12 @@ import { RAZORPAY_KEY_ID } from '../../utils/constants';
 import { loadRazorpayScript } from '../../utils/razorpay';
 import { normalizeError } from '../../utils/errorHandler';
 import { logger } from '../../utils/logger';
-import { isAdminRole, isSubscribedRole, type SubscriptionPlanUserResponse } from '../../types';
+import {
+  isAdminRole,
+  isSubscribedRole,
+  type SubscriptionPlanUserResponse,
+  type PaymentVerificationResponse,
+} from '../../types';
 import {
   useSubscriptionConfigStore,
   type PlanDisplayOverride,
@@ -164,7 +169,7 @@ function TierIcon({ type }: { type: TierPresentation['iconType'] }) {
 export function PricingPlansView({ overridePlans }: PricingPlansViewProps = {}) {
   const navigate = useNavigate();
   const location = useLocation();
-  const { user, isAuthenticated, token, subscriptionEndDate, upgradeSubscription, setProfile } =
+  const { user, profile, isAuthenticated, token, subscriptionEndDate, upgradeSubscription, setProfile } =
     useAuthStore();
   const addToast = useUIStore((s) => s.addToast);
   const { freeTier, enableNudgeModal, planOverrides } = useSubscriptionConfigStore();
@@ -172,11 +177,18 @@ export function PricingPlansView({ overridePlans }: PricingPlansViewProps = {}) 
   const [fetchedPlans, setFetchedPlans] = useState<SubscriptionPlanUserResponse[]>([]);
   const [isLoading, setIsLoading] = useState(!overridePlans);
   const [processingPlanId, setProcessingPlanId] = useState<number | null>(null);
+  const [claimingPlanId, setClaimingPlanId] = useState<number | null>(null);
   const [showNudgeModal, setShowNudgeModal] = useState(false);
 
   const isLoggedIn = Boolean(isAuthenticated && token);
   const isSubscribed = isLoggedIn && isSubscribedRole(user?.role);
   const isAdmin = isLoggedIn && isAdminRole(user?.role);
+  const userReferralPoints = profile?.referralPoint ?? 0;
+
+  useEffect(() => {
+    if (!isLoggedIn || isAdmin || overridePlans) return;
+    authApi.getProfile().then(setProfile).catch(() => {});
+  }, [isLoggedIn, isAdmin, overridePlans, setProfile]);
 
   useEffect(() => {
     if (overridePlans) {
@@ -235,6 +247,54 @@ export function PricingPlansView({ overridePlans }: PricingPlansViewProps = {}) 
       return;
     }
     setShowNudgeModal(true);
+  };
+
+  const handleSubscriptionActivated = (
+    verifyRes: PaymentVerificationResponse,
+    fallbackSuccessMessage: string
+  ) => {
+    upgradeSubscription({
+      jwt: verifyRes.jwt ?? undefined,
+      role: verifyRes.role || 'SUBSCRIBED_USER',
+      subscriptionEndDate: verifyRes.subscriptionEndDate ?? null,
+    });
+    authApi.getProfile().then(setProfile).catch(() => {});
+    addToast(verifyRes.message || fallbackSuccessMessage, 'success');
+    navigate('/profile');
+  };
+
+  const handleClaimWithPoints = async (plan: SubscriptionPlanUserResponse) => {
+    if (!isLoggedIn) {
+      addToast('Sign in to claim a plan with referral points!', 'info');
+      navigate('/auth', { state: { from: location } });
+      return;
+    }
+
+    if (isAdmin) {
+      addToast('Admin accounts already have full access.', 'info');
+      return;
+    }
+
+    setClaimingPlanId(plan.subscriptionPlanId);
+    try {
+      const claimRes = await subscriptionApi.claimPlanByReferralPoints(plan.subscriptionPlanId);
+      if (!claimRes.verified) {
+        addToast(
+          claimRes.message || 'Insufficient referral points to claim this plan.',
+          'error'
+        );
+        return;
+      }
+
+      handleSubscriptionActivated(
+        claimRes,
+        'Plan claimed with referral points! Welcome to Vocab Mitra Pro.'
+      );
+    } catch (err) {
+      addToast(normalizeError(err).message, 'error');
+    } finally {
+      setClaimingPlanId(null);
+    }
   };
 
   const handleSubscribe = async (plan: SubscriptionPlanUserResponse) => {
@@ -297,17 +357,10 @@ export function PricingPlansView({ overridePlans }: PricingPlansViewProps = {}) 
             });
 
             if (verifyRes.verified) {
-              upgradeSubscription({
-                jwt: verifyRes.jwt,
-                role: verifyRes.role || 'SUBSCRIBED_USER',
-                subscriptionEndDate: verifyRes.subscriptionEndDate,
-              });
-              authApi.getProfile().then(setProfile).catch(() => {});
-              addToast(
-                verifyRes.message || 'Subscription activated! Welcome to Vocab Mitra Pro.',
-                'success'
+              handleSubscriptionActivated(
+                verifyRes,
+                'Subscription activated! Welcome to Vocab Mitra Pro.'
               );
-              navigate('/profile');
             } else {
               addToast(
                 verifyRes.message || 'Payment verification failed. Contact support if charged.',
@@ -372,6 +425,14 @@ export function PricingPlansView({ overridePlans }: PricingPlansViewProps = {}) 
                 · <Calendar size={13} /> Valid until {formattedEndDate}
               </span>
             )}
+          </div>
+        )}
+
+        {/* Referral Points Balance Pill */}
+        {isLoggedIn && !isAdmin && !overridePlans && (
+          <div className="mt-4 inline-flex items-center gap-2 px-4 py-2 rounded-full bg-[#fff1e6] dark:bg-orange-500/15 border border-[#fed7aa] dark:border-orange-500/25 text-[#ea580c] dark:text-orange-400 font-inter text-xs sm:text-sm font-bold">
+            <Coins size={15} />
+            <span>Available Referral Points: {userReferralPoints}</span>
           </div>
         )}
       </div>
@@ -447,6 +508,12 @@ export function PricingPlansView({ overridePlans }: PricingPlansViewProps = {}) 
                 ? 'Most Popular'
                 : '';
             const isProcessing = processingPlanId === plan.subscriptionPlanId;
+            const isClaiming = claimingPlanId === plan.subscriptionPlanId;
+            const pointsRequired = plan.referralPointsRequired ?? 0;
+            const hasPointsOption = pointsRequired > 0;
+            const missingPoints = Math.max(0, pointsRequired - userReferralPoints);
+            const hasInsufficientPoints = isLoggedIn && !isAdmin && missingPoints > 0;
+            const isAnyBusy = processingPlanId !== null || claimingPlanId !== null;
             const savingsAmount = meta.referencePrice ? Math.max(0, meta.referencePrice - plan.planPrice) : 0;
             const savingsPct =
               meta.referencePrice && savingsAmount > 0
@@ -491,13 +558,19 @@ export function PricingPlansView({ overridePlans }: PricingPlansViewProps = {}) 
                     </div>
 
                     {savingsPct > 0 && (
-                      <div className="inline-block px-3 py-1 rounded-full bg-[#dcfce7] dark:bg-emerald-500/15 text-[#15803d] dark:text-emerald-400 font-inter text-[11.5px] font-extrabold mb-4">
+                      <div className="inline-block px-3 py-1 rounded-full bg-[#dcfce7] dark:bg-emerald-500/15 text-[#15803d] dark:text-emerald-400 font-inter text-[11.5px] font-extrabold mb-2">
                         {plan.durationInMonths <= 1
                           ? `${savingsPct}% OFF`
                           : `Save ₹${savingsAmount} (${savingsPct}% OFF)`}
                       </div>
                     )}
-                    {savingsPct === 0 && <div className="h-6 mb-2" />}
+                    {hasPointsOption && (
+                      <div className="font-inter text-[12px] font-semibold text-[#ea580c] dark:text-orange-400 mb-3 flex items-center justify-center gap-1">
+                        <Coins size={13} />
+                        <span>or {pointsRequired} Referral Points</span>
+                      </div>
+                    )}
+                    {savingsPct === 0 && !hasPointsOption && <div className="h-6 mb-2" />}
                   </div>
 
                   <ul className="space-y-2.5 mb-7 flex-1 list-none p-0 m-0">
@@ -512,23 +585,56 @@ export function PricingPlansView({ overridePlans }: PricingPlansViewProps = {}) 
                     ))}
                   </ul>
 
-                  <button
-                    type="button"
-                    disabled={processingPlanId !== null}
-                    onClick={() => handleSubscribe(plan)}
-                    className={`w-full py-3 px-5 rounded-full font-bricolage text-[15px] font-bold transition-all cursor-pointer flex items-center justify-center gap-2 disabled:opacity-60 disabled:cursor-wait ${meta.ctaClass}`}
-                  >
-                    {isProcessing ? (
-                      <>
-                        <Loader2 size={16} className="animate-spin" />
-                        Opening Checkout…
-                      </>
-                    ) : isSubscribed ? (
-                      'Extend Plan'
-                    ) : (
-                      meta.ctaLabel
+                  <div className="flex flex-col gap-2.5">
+                    <button
+                      type="button"
+                      disabled={isAnyBusy}
+                      onClick={() => handleSubscribe(plan)}
+                      className={`w-full py-3 px-5 rounded-full font-bricolage text-[15px] font-bold transition-all cursor-pointer flex items-center justify-center gap-2 disabled:opacity-60 disabled:cursor-wait ${meta.ctaClass}`}
+                    >
+                      {isProcessing ? (
+                        <>
+                          <Loader2 size={16} className="animate-spin" />
+                          Opening Checkout…
+                        </>
+                      ) : isSubscribed ? (
+                        'Extend Plan'
+                      ) : (
+                        meta.ctaLabel
+                      )}
+                    </button>
+
+                    {hasPointsOption && (
+                      <button
+                        type="button"
+                        disabled={isAnyBusy || hasInsufficientPoints}
+                        title={
+                          hasInsufficientPoints
+                            ? `Need ${missingPoints} more referral points`
+                            : `Claim with ${pointsRequired} referral points`
+                        }
+                        onClick={() => handleClaimWithPoints(plan)}
+                        className="w-full py-2.5 px-4 rounded-full font-inter text-[13px] font-bold transition-all flex items-center justify-center gap-1.5 border border-[#fed7aa] dark:border-orange-500/30 bg-[#fff7ed] dark:bg-orange-500/10 text-[#ea580c] dark:text-orange-400 hover:bg-[#ffedd5] dark:hover:bg-orange-500/20 cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed"
+                      >
+                        {isClaiming ? (
+                          <>
+                            <Loader2 size={14} className="animate-spin" />
+                            Claiming…
+                          </>
+                        ) : hasInsufficientPoints ? (
+                          <>
+                            <Coins size={14} />
+                            Need {missingPoints} more points
+                          </>
+                        ) : (
+                          <>
+                            <Coins size={14} />
+                            Claim with Points
+                          </>
+                        )}
+                      </button>
                     )}
-                  </button>
+                  </div>
                 </div>
 
                 <svg

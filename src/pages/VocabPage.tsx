@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { Search, X, ChevronDown } from 'lucide-react';
 import { Navbar } from '../components/layout/Navbar';
 import { Footer } from '../components/layout/Footer';
@@ -9,38 +9,64 @@ import { VocabCardSkeleton } from '../components/common/Skeleton';
 import { PracticeSessionLauncher } from '../components/vocab/PracticeSessionLauncher';
 import { useVocabList } from '../features/vocab/useVocabList';
 import { useDebounce } from '../hooks/useDebounce';
+import { isAuthenticatedSession } from '../api/endpoints/vocab.api';
+import { VOCAB_TYPES, type VocabType } from '../types';
+
+const TYPE_TABS: { value: VocabType | null; label: string }[] = [
+  { value: null, label: 'All' },
+  { value: 'WORD', label: 'Words' },
+  { value: 'IDIOM', label: 'Idioms' },
+  { value: 'PHRASAL_VERB', label: 'Phrasal Verbs' },
+  { value: 'PHRASE', label: 'Phrases' },
+];
+
+function parseValidVocabType(raw: string | null): VocabType | null {
+  if (!raw) return null;
+  const upper = raw.trim().toUpperCase();
+  return (VOCAB_TYPES as readonly string[]).includes(upper) ? (upper as VocabType) : null;
+}
 
 export default function VocabPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [localSearch, setLocalSearch] = useState(() => searchParams.get('q') ?? '');
   const [openCardId, setOpenCardId] = useState<number | null>(null);
   const debouncedSearch = useDebounce(localSearch, 400);
+  const urlType = parseValidVocabType(searchParams.get('type'));
+  const isLoggedIn = isAuthenticatedSession();
 
   const {
     vocabList,
     isLoading,
     activeFilters,
+    searchQuery,
     page,
     totalPages,
     pageSize,
+    hasMore,
     clearFilters,
     setSearch,
     setPage,
     setPageSize,
-  } = useVocabList();
+  } = useVocabList(urlType);
 
-  // Sync debounced search to store + URL
+  // Sync debounced search to store + URL (without clobbering ?type= or triggering needless resets)
   useEffect(() => {
-    setSearch(debouncedSearch);
-    setSearchParams(
-      (prev) => {
-        if (debouncedSearch) { prev.set('q', debouncedSearch); }
-        else { prev.delete('q'); }
-        return prev;
-      },
-      { replace: true }
-    );
-  }, [debouncedSearch, setSearch, setSearchParams]);
+    if (debouncedSearch !== searchQuery) {
+      setSearch(debouncedSearch);
+    }
+    const currentUrlQ = searchParams.get('q') ?? '';
+    if (currentUrlQ !== debouncedSearch) {
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          if (debouncedSearch) { next.set('q', debouncedSearch); }
+          else { next.delete('q'); }
+          return next;
+        },
+        { replace: true }
+      );
+    }
+  }, [debouncedSearch, searchQuery, searchParams, setSearch, setSearchParams]);
 
   // URL ?word= on initial load — open modal if ?word= present in URL
   useEffect(() => {
@@ -52,7 +78,45 @@ export default function VocabPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [vocabList]);
 
-  const hasFilters = activeFilters.length > 0 || localSearch.trim().length > 0;
+  const handleTypeSelect = (nextType: VocabType | null) => {
+    if (urlType === nextType && !localSearch.trim()) return;
+    if (localSearch.trim()) {
+      setLocalSearch('');
+      setSearch('');
+    }
+    setPage(0);
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (nextType) {
+          next.set('type', nextType);
+        } else {
+          next.delete('type');
+        }
+        next.delete('q');
+        return next;
+      },
+      { replace: false }
+    );
+  };
+
+  const handleClearAll = () => {
+    clearFilters();
+    setLocalSearch('');
+    setSearch('');
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete('type');
+        next.delete('q');
+        return next;
+      },
+      { replace: true }
+    );
+  };
+
+  const hasFilters = activeFilters.length > 0 || Boolean(urlType) || localSearch.trim().length > 0;
+  const showPagination = totalPages > 1 || page > 0 || hasMore;
 
   return (
     <>
@@ -121,6 +185,39 @@ export default function VocabPage() {
               )}
             </div>
 
+            {/* Type Filter Tabs */}
+            <div className="flex flex-wrap items-center gap-2" role="tablist" aria-label="Filter vocabulary by type">
+              {TYPE_TABS.map((tab) => {
+                const isActive = urlType === tab.value && !localSearch.trim();
+                return (
+                  <button
+                    key={tab.label}
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    onClick={() => handleTypeSelect(tab.value)}
+                    className={`px-4 py-2 rounded-full font-inter text-[13px] font-bold transition-all cursor-pointer border ${
+                      isActive
+                        ? 'bg-[#ea580c] text-white border-[#ea580c] shadow-xs'
+                        : 'bg-white dark:bg-[#18181b] text-[#475569] dark:text-[#cbd5e1] border-[#cbd5e1] dark:border-white/10 hover:border-[#94a3b8] dark:hover:border-white/25 hover:text-[#0f172a] dark:hover:text-white'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
+
+              {urlType && !isLoggedIn && !localSearch.trim() && (
+                <span className="ml-auto text-[12px] font-inter text-ink-soft">
+                  Showing public matches ·{' '}
+                  <Link to="/auth" className="font-bold text-[#ea580c] hover:underline no-underline">
+                    Sign in
+                  </Link>{' '}
+                  to filter full library
+                </span>
+              )}
+            </div>
+
             {/* Active search notice */}
             {localSearch.trim() && (
               <div className="text-[13px] font-inter text-ink-soft flex items-center gap-2">
@@ -148,7 +245,7 @@ export default function VocabPage() {
               <div>No words found.</div>
               {hasFilters && (
                 <button
-                  onClick={() => { clearFilters(); setLocalSearch(''); }}
+                  onClick={handleClearAll}
                   className="mt-4 text-ink bg-transparent border-none text-[13px] cursor-pointer underline font-inherit p-0"
                 >
                   Clear filters
@@ -171,7 +268,7 @@ export default function VocabPage() {
           )}
 
           {/* ── Pagination ── */}
-          {totalPages > 1 && (
+          {showPagination && (
             <div className="mt-12 flex justify-center items-center gap-4 font-space text-[13px] font-bold">
               <button
                 onClick={() => setPage(page - 1)}
@@ -181,11 +278,13 @@ export default function VocabPage() {
                 Previous
               </button>
               <span className="text-ink-soft">
-                Page {page + 1} of {totalPages}
+                {urlType && !localSearch.trim()
+                  ? `Page ${page + 1}`
+                  : `Page ${page + 1} of ${totalPages}`}
               </span>
               <button
                 onClick={() => setPage(page + 1)}
-                disabled={page >= totalPages - 1}
+                disabled={urlType && !localSearch.trim() ? !hasMore : page >= totalPages - 1}
                 className="font-space font-bold text-[12px] tracking-[0.05em] uppercase text-ink bg-transparent border-2 border-solid border-ink rounded-full py-2 px-[18px] cursor-pointer transition-colors duration-200 ease-[var(--ease)] disabled:opacity-30 disabled:cursor-not-allowed hover:not(:disabled):bg-ink hover:not(:disabled):text-cream"
               >
                 Next

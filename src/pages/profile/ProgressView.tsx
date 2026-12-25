@@ -12,12 +12,13 @@ import {
   Flame,
   CheckCircle2,
   Target,
+  Crown,
 } from 'lucide-react';
-import { vocabApi } from '../../api/endpoints/vocab.api';
+import { vocabApi, isSubscribedSession } from '../../api/endpoints/vocab.api';
 import { authApi } from '../../api/endpoints/auth.api';
 import { useAuthStore } from '../../store/useAuthStore';
 import { usePracticeStore } from '../../store/usePracticeStore';
-import type { VocabCard as VocabCardType, ProfileResponse } from '../../types';
+import { isSubscribedRole, type VocabCard as VocabCardType, type ProfileResponse } from '../../types';
 import { ShrinkVocabCard } from '../../components/vocab/ShrinkVocabCard';
 import { OpenVocabCard } from '../../components/vocab/OpenVocabCard';
 import { logger } from '../../utils/logger';
@@ -30,25 +31,26 @@ function getRandomSample<T>(arr: T[], n: number): T[] {
 export default function ProgressView() {
   const navigate = useNavigate();
   const startSession = usePracticeStore((s) => s.startSession);
-  const { profile: storeProfile, setProfile: setStoreProfile } = useAuthStore();
+  const { profile: storeProfile, setProfile: setStoreProfile, user, token } = useAuthStore();
+  const isSubscribed = Boolean(token && isSubscribedRole(user?.role)) || isSubscribedSession();
   const [userProfile, setUserProfile] = useState<ProfileResponse | null>(storeProfile);
 
   // Bookmarked state for Needs Revision & Metrics
   const [bookmarkedCards, setBookmarkedCards] = useState<VocabCardType[]>([]);
   const [totalBookmarked, setTotalBookmarked] = useState(0);
-  const [isBookmarkedLoading, setIsBookmarkedLoading] = useState(true);
+  const [isBookmarkedLoading, setIsBookmarkedLoading] = useState(isSubscribed);
   const [sampledRevisionCards, setSampledRevisionCards] = useState<VocabCardType[]>([]);
 
   // Learned state for Learned Words section & Metrics
   const [learnedCards, setLearnedCards] = useState<VocabCardType[]>([]);
   const [totalLearned, setTotalLearned] = useState(0);
-  const [isLearnedLoading, setIsLearnedLoading] = useState(true);
+  const [isLearnedLoading, setIsLearnedLoading] = useState(isSubscribed);
 
   // Modal & Search
   const [openCard, setOpenCard] = useState<VocabCardType | null>(null);
   const [learnedSearch, setLearnedSearch] = useState('');
 
-  // Fetch real profile data for streak
+  // Fetch real profile data for streak & totals (all logged-in users via /user/public/profile)
   useEffect(() => {
     const fetchProfileData = async () => {
       try {
@@ -64,8 +66,17 @@ export default function ProgressView() {
     fetchProfileData();
   }, [setStoreProfile]);
 
-  // Fetch bookmarks & learned vocabs directly from backend API
+  // Fetch bookmarks & learned vocabs ONLY for SUBSCRIBED_USER (avoid 403 on /user/private/*)
   useEffect(() => {
+    if (!isSubscribed) {
+      setBookmarkedCards([]);
+      setSampledRevisionCards([]);
+      setLearnedCards([]);
+      setIsBookmarkedLoading(false);
+      setIsLearnedLoading(false);
+      return;
+    }
+
     const fetchBookmarked = async () => {
       setIsBookmarkedLoading(true);
       try {
@@ -98,12 +109,17 @@ export default function ProgressView() {
 
     fetchBookmarked();
     fetchLearned();
-  }, []);
+  }, [isSubscribed]);
 
-  // Compute live dynamic metrics
-  const streakCount = userProfile?.currentStreak ?? storeProfile?.currentStreak ?? 0;
-  const totalTracked = totalLearned + totalBookmarked;
-  const masteryRate = totalTracked > 0 ? Math.round((totalLearned / totalTracked) * 100) : 0;
+  // Compute live dynamic metrics using /user/public/profile for all users
+  const activeProfile = userProfile ?? storeProfile;
+  const streakCount = activeProfile?.currentStreak ?? 0;
+  const maxStreakCount = activeProfile?.maxStreak ?? 0;
+  const streakActiveToday = Boolean(activeProfile?.streakActiveToday ?? activeProfile?.isStreakActiveToday);
+  const displayTotalLearned = isSubscribed ? totalLearned : (activeProfile?.totalLearned ?? 0);
+  const displayTotalBookmarked = isSubscribed ? totalBookmarked : (activeProfile?.totalBookmarked ?? 0);
+  const totalTracked = displayTotalLearned + displayTotalBookmarked;
+  const masteryRate = totalTracked > 0 ? Math.round((displayTotalLearned / totalTracked) * 100) : 0;
 
   // Filter learned cards by search query
   const filteredLearnedCards = useMemo(() => {
@@ -164,7 +180,9 @@ export default function ProgressView() {
                 Needs Revision
               </h2>
               <p className="font-inter text-[13px] text-[#64748b] dark:text-ink-soft font-medium mt-0.5">
-                {bookmarkedCards.length > 0
+                {!isSubscribed
+                  ? `${displayTotalBookmarked} bookmarked words waiting for Pro revision.`
+                  : bookmarkedCards.length > 0
                   ? `${Math.min(3, bookmarkedCards.length)} words need your attention today.`
                   : '0 words need your attention today.'}
               </p>
@@ -181,7 +199,27 @@ export default function ProgressView() {
         </div>
 
         {/* Revision Cards & Practice Button Row */}
-        {isBookmarkedLoading ? (
+        {!isSubscribed ? (
+          <div className="w-full bg-white/80 dark:bg-[#18181b] backdrop-blur-sm rounded-2xl p-6 text-center border border-red-100 dark:border-white/10 flex flex-col items-center gap-2.5">
+            <div className="w-10 h-10 rounded-xl bg-orange-500/15 text-[#ea580c] flex items-center justify-center">
+              <Crown size={20} />
+            </div>
+            <h4 className="font-bricolage text-lg font-bold text-[#0f172a] dark:text-[#f8fafc] m-0">
+              Upgrade to Premium to Revise Saved Words
+            </h4>
+            <p className="font-inter text-xs text-[#64748b] dark:text-ink-soft max-w-[420px] m-0">
+              You have {displayTotalBookmarked} bookmarked {displayTotalBookmarked === 1 ? 'word' : 'words'}. Upgrade to Vocab Mitra Pro to view and practice your full revision deck.
+            </p>
+            <Link
+              to="/plans"
+              className="mt-1 inline-flex items-center gap-1.5 font-inter font-bold text-[13px] text-white bg-[#ea580c] hover:bg-[#c2410c] px-5 py-2.5 rounded-xl transition-all no-underline"
+            >
+              <Crown size={14} className="fill-white" />
+              Upgrade to Pro
+              <ArrowRight size={14} />
+            </Link>
+          </div>
+        ) : isBookmarkedLoading ? (
           <div className="w-full py-10 flex items-center justify-center gap-2 bg-white/60 dark:bg-[#18181b] rounded-2xl border border-red-100 dark:border-white/10">
             <RefreshCw size={18} className="animate-spin text-[#ef4444]" />
             <span className="font-inter text-xs text-[#64748b] dark:text-ink-soft">Loading revision words...</span>
@@ -255,7 +293,10 @@ export default function ProgressView() {
               {streakCount} {streakCount === 1 ? 'Day' : 'Days'}
             </div>
             <div className="font-inter text-[12px] font-semibold text-[#64748b] dark:text-ink-soft mt-1 truncate">
-              Daily Streak 🔥
+              Daily Streak 🔥 · Best {maxStreakCount}
+            </div>
+            <div className="font-inter text-[10.5px] font-bold text-[#ea580c] dark:text-orange-400 mt-0.5 truncate">
+              {streakActiveToday ? 'Active today' : 'Practice today to keep streak'}
             </div>
           </div>
         </div>
@@ -267,7 +308,7 @@ export default function ProgressView() {
           </div>
           <div className="min-w-0">
             <div className="font-bricolage text-[20px] sm:text-[22px] font-extrabold text-[#0f172a] dark:text-[#f8fafc] leading-none truncate">
-              {totalLearned}
+              {displayTotalLearned}
             </div>
             <div className="font-inter text-[12px] font-semibold text-[#64748b] dark:text-ink-soft mt-1 truncate">
               Words Mastered
@@ -282,7 +323,7 @@ export default function ProgressView() {
           </div>
           <div className="min-w-0">
             <div className="font-bricolage text-[20px] sm:text-[22px] font-extrabold text-[#0f172a] dark:text-[#f8fafc] leading-none truncate">
-              {totalBookmarked}
+              {displayTotalBookmarked}
             </div>
             <div className="font-inter text-[12px] font-semibold text-[#64748b] dark:text-ink-soft mt-1 truncate">
               In Revision Queue
@@ -321,7 +362,7 @@ export default function ProgressView() {
                   Learned Words
                 </h2>
                 <span className="px-3 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-500/15 border border-emerald-200 dark:border-emerald-500/30 text-[#16a34a] dark:text-emerald-400 font-inter text-[11px] font-bold">
-                  {totalLearned} Mastered
+                  {displayTotalLearned} Mastered
                 </span>
               </div>
               <p className="font-inter text-[13px] text-[#64748b] dark:text-ink-soft font-medium mt-0.5">
@@ -331,29 +372,50 @@ export default function ProgressView() {
           </div>
 
           {/* Search bar inside Learned Words section */}
-          <div className="relative w-full sm:w-auto sm:min-w-[280px]">
-            <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#64748b] dark:text-ink-soft pointer-events-none" />
-            <input
-              type="text"
-              placeholder="Search learned words..."
-              value={learnedSearch}
-              onChange={(e) => setLearnedSearch(e.target.value)}
-              className="w-full bg-white/90 dark:bg-[#18181b] rounded-2xl py-2.5 pl-10 pr-9 font-inter text-[13px] text-[#0f172a] dark:text-[#f8fafc] placeholder:text-[#94a3b8] dark:placeholder:text-ink-soft/70 border border-black/5 dark:border-white/10 shadow-xs dark:shadow-[0_4px_20px_rgba(0,0,0,0.35)] focus:outline-none focus:ring-2 focus:ring-emerald-500/30 dark:focus:border-white/20 transition-all"
-            />
-            {learnedSearch && (
-              <button
-                onClick={() => setLearnedSearch('')}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-[#94a3b8] dark:text-ink-soft hover:text-[#0f172a] dark:hover:text-[#f8fafc] p-0.5 bg-transparent border-none cursor-pointer"
-                aria-label="Clear search"
-              >
-                <X size={15} />
-              </button>
-            )}
-          </div>
+          {isSubscribed && (
+            <div className="relative w-full sm:w-auto sm:min-w-[280px]">
+              <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#64748b] dark:text-ink-soft pointer-events-none" />
+              <input
+                type="text"
+                placeholder="Search learned words..."
+                value={learnedSearch}
+                onChange={(e) => setLearnedSearch(e.target.value)}
+                className="w-full bg-white/90 dark:bg-[#18181b] rounded-2xl py-2.5 pl-10 pr-9 font-inter text-[13px] text-[#0f172a] dark:text-[#f8fafc] placeholder:text-[#94a3b8] dark:placeholder:text-ink-soft/70 border border-black/5 dark:border-white/10 shadow-xs dark:shadow-[0_4px_20px_rgba(0,0,0,0.35)] focus:outline-none focus:ring-2 focus:ring-emerald-500/30 dark:focus:border-white/20 transition-all"
+              />
+              {learnedSearch && (
+                <button
+                  onClick={() => setLearnedSearch('')}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-[#94a3b8] dark:text-ink-soft hover:text-[#0f172a] dark:hover:text-[#f8fafc] p-0.5 bg-transparent border-none cursor-pointer"
+                  aria-label="Clear search"
+                >
+                  <X size={15} />
+                </button>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Content Area for Learned Words */}
-        {isLearnedLoading ? (
+        {!isSubscribed ? (
+          <div className="w-full bg-white/80 dark:bg-[#18181b] backdrop-blur-sm rounded-2xl p-8 text-center border border-black/5 dark:border-white/10 flex flex-col items-center gap-2.5 shadow-xs">
+            <div className="w-12 h-12 rounded-full bg-orange-500/15 flex items-center justify-center text-[#ea580c] dark:text-orange-400">
+              <Crown size={24} />
+            </div>
+            <h4 className="font-bricolage text-lg font-bold text-[#0f172a] dark:text-[#f8fafc] m-0">
+              Upgrade to Premium to View Your Learned Library
+            </h4>
+            <p className="font-inter text-xs text-[#64748b] dark:text-ink-soft max-w-[420px] m-0">
+              You have mastered {displayTotalLearned} {displayTotalLearned === 1 ? 'word' : 'words'} so far. Upgrade to Vocab Mitra Pro to browse and search your complete learned list.
+            </p>
+            <Link
+              to="/plans"
+              className="mt-2 font-inter font-bold text-[13px] text-white bg-[#ea580c] hover:bg-[#c2410c] px-5 py-2.5 rounded-xl shadow-xs transition-all no-underline inline-flex items-center gap-1.5"
+            >
+              <Crown size={15} className="fill-white" />
+              Upgrade to Pro
+            </Link>
+          </div>
+        ) : isLearnedLoading ? (
           <div className="w-full py-16 bg-white/60 dark:bg-[#18181b] rounded-2xl border border-black/5 dark:border-white/10 flex flex-col items-center justify-center gap-3">
             <RefreshCw size={22} className="animate-spin text-[#16a34a]" />
             <span className="font-inter text-xs text-[#64748b] dark:text-ink-soft">Loading learned vocabulary...</span>
@@ -395,9 +457,8 @@ export default function ProgressView() {
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-            {filteredLearnedCards.map((card, idx) => {
-              const yearNum = 2024 - (idx % 4);
-              const tagLabel = card.vocab?.useCaseTag || `CUET ${yearNum}`;
+            {filteredLearnedCards.map((card) => {
+              const tagLabel = card.vocab?.useCaseTag || card.vocab?.vocabType || 'VOCAB';
               return (
                 <ShrinkVocabCard
                   key={card.vocab.id}

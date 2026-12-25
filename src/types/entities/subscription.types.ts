@@ -6,6 +6,7 @@ export interface SubscriptionPlanUserResponse {
   planName: string;
   durationInMonths: number;
   planPrice: number;
+  referralPointsRequired: number;
 }
 
 /** Request payload for POST /subscription/private/create-order */
@@ -31,13 +32,13 @@ export interface SubscriptionPaymentVerification {
   subscriptionPlanId: number;
 }
 
-/** Verification response returned by POST /subscription/private/verify-payment */
+/** Verification response returned by verify-payment & claimReferralPoint */
 export interface PaymentVerificationResponse {
   verified: boolean;
   message: string;
-  jwt?: string;
-  role?: RoleType;
-  subscriptionEndDate?: string;
+  jwt?: string | null;
+  role?: RoleType | null;
+  subscriptionEndDate?: string | null;
 }
 
 /** Admin create/update payload for subscription plans */
@@ -45,6 +46,7 @@ export interface SubscriptionPlanAdminRequest {
   planName: string;
   durationInMonths: number; // max 6 per OpenAPI spec
   planPrice: number;        // min 100 per OpenAPI spec
+  referralPointsRequired: number; // min 50
 }
 
 /** Admin plan item returned by /admin/allSubscriptionPlans & mutations */
@@ -53,8 +55,10 @@ export interface SubscriptionPlanAdminResponse {
   planName: string;
   durationInMonths: number;
   planPrice: number;
+  referralPointsRequired: number;
   orderCount?: number;
   createdAt?: string;
   updatedAt?: string;
-  updatedByAdmin?: number;
+  updatedByAdmin?: string;
+  createdByAdmin?: string;
 }

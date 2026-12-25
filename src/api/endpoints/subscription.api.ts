@@ -42,6 +42,7 @@ export const subscriptionApi = {
         planName: String(item.planName || ''),
         durationInMonths: Number(item.durationInMonths),
         planPrice: Number(item.planPrice),
+        referralPointsRequired: Number(item.referralPointsRequired ?? 0),
       }));
     } catch (err) {
       if (ENABLE_MOCK_DATA) {
@@ -51,6 +52,7 @@ export const subscriptionApi = {
           planName: p.planName,
           durationInMonths: p.durationInMonths,
           planPrice: p.planPrice,
+          referralPointsRequired: Number(p.referralPointsRequired ?? 0),
         }));
       }
       throw err;
@@ -85,6 +87,24 @@ export const subscriptionApi = {
     const res = await axiosInstance.post<
       PaymentVerificationResponse | { data?: PaymentVerificationResponse }
     >(`${SUBSCRIPTION_BASE}/private/verify-payment`, payload);
+
+    const raw = res.data;
+    if (raw && 'data' in raw && raw.data) {
+      return raw.data;
+    }
+    return raw as PaymentVerificationResponse;
+  },
+
+  /**
+   * Claim a subscription plan using earned referral points.
+   * POST /user/public/claimReferralPoint
+   */
+  claimPlanByReferralPoints: async (
+    subscriptionPlanId: number
+  ): Promise<PaymentVerificationResponse> => {
+    const res = await axiosInstance.post<
+      PaymentVerificationResponse | { data?: PaymentVerificationResponse }
+    >('/user/public/claimReferralPoint', { subscriptionPlanId });
 
     const raw = res.data;
     if (raw && 'data' in raw && raw.data) {

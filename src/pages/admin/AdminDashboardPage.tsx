@@ -1,4 +1,5 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import axios from 'axios';
 import { useNavigate } from 'react-router-dom';
 import { Navbar } from '../../components/layout/Navbar';
 import { Footer } from '../../components/layout/Footer';
@@ -6,9 +7,9 @@ import {
   Shield,
   Plus,
   Search,
+  X,
   SlidersHorizontal,
   Edit3,
-  Trash2,
   Eye,
   BookOpen,
   Tag,
@@ -19,13 +20,19 @@ import {
   ChevronRight,
   Crown,
 } from 'lucide-react';
-import { adminApi, type VocabInput, type AdminCategoryItem } from '../../api/endpoints/admin.api';
-import type { Vocab, SubscriptionPlanAdminResponse } from '../../types';
+import {
+  adminApi,
+  type AdminVocabItem,
+  type VocabInput,
+  type AdminCategoryItem,
+} from '../../api/endpoints/admin.api';
+import { formatVocabTypeLabel, type Vocab, type SubscriptionPlanAdminResponse } from '../../types';
 import { VocabFormModal } from '../../components/admin/VocabFormModal';
 import { CategoryTagManager } from '../../components/admin/CategoryTagManager';
 import { SubscriptionPlanManager } from '../../components/admin/SubscriptionPlanManager';
 import { OpenVocabCard } from '../../components/vocab/OpenVocabCard';
 import { useUIStore } from '../../store/useUIStore';
+import { useDebounce } from '../../hooks/useDebounce';
 
 export default function AdminDashboardPage() {
   const addToast = useUIStore((s) => s.addToast);
@@ -34,7 +41,7 @@ export default function AdminDashboardPage() {
   const [activeTab, setActiveTab] = useState<'library' | 'taxonomy' | 'plans'>('library');
 
   // Data states
-  const [vocabs, setVocabs] = useState<(Vocab & { message?: string })[]>([]);
+  const [vocabs, setVocabs] = useState<AdminVocabItem[]>([]);
   const [vocabTypes, setVocabTypes] = useState<AdminCategoryItem[]>([]);
   const [useCaseTags, setUseCaseTags] = useState<AdminCategoryItem[]>([]);
   const [subscriptionPlans, setSubscriptionPlans] = useState<SubscriptionPlanAdminResponse[]>([]);
@@ -45,41 +52,35 @@ export default function AdminDashboardPage() {
   const [pageSize, setPageSize] = useState(10);
   const [totalPages, setTotalPages] = useState(1);
   const [totalElements, setTotalElements] = useState(0);
+  const [refreshTick, setRefreshTick] = useState(0);
 
   // Filters & Search
   const [searchQuery, setSearchQuery] = useState('');
+  const debouncedRawQuery = useDebounce(searchQuery, 350);
+  const trimmedDebouncedQuery = searchQuery.trim() === '' ? '' : debouncedRawQuery.trim();
+  const isSearchMode = trimmedDebouncedQuery.length > 0;
+
   const [selectedTypeFilter, setSelectedTypeFilter] = useState<string>('ALL');
   const [selectedTagFilter, setSelectedTagFilter] = useState<string>('ALL');
   const [selectedTierFilter, setSelectedTierFilter] = useState<'ALL' | 'FREE' | 'PREMIUM'>('ALL');
   const [togglingTierId, setTogglingTierId] = useState<number | null>(null);
 
+  const prevQueryRef = useRef(trimmedDebouncedQuery);
+  const requestSeqRef = useRef(0);
+
   // Modals state
   const [isFormModalOpen, setIsFormModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<VocabInput | null>(null);
   const [previewingCard, setPreviewingCard] = useState<Vocab | null>(null);
-  const [deletingId, setDeletingId] = useState<number | null>(null);
 
-  // Load Admin Data
-  const loadData = async (targetPage = page, targetSize = pageSize) => {
-    const validPage = typeof targetPage === 'number' && !isNaN(targetPage) ? targetPage : page;
-    const validSize = typeof targetSize === 'number' && !isNaN(targetSize) ? targetSize : pageSize;
-
-    setIsLoading(true);
+  // Load metadata (vocab types, exam tags, subscription plans)
+  const loadMetadata = useCallback(async () => {
     try {
-      const vRes = await adminApi.getVocabs(validPage, validSize, 'id');
-      if (vRes && Array.isArray(vRes.content)) {
-        setVocabs(vRes.content);
-        setTotalPages(vRes.totalPages);
-        setTotalElements(vRes.totalElements);
-        setPage(vRes.number);
-      } else if (Array.isArray(vRes)) {
-        setVocabs(vRes);
-        setTotalPages(Math.max(1, Math.ceil((vRes as any).length / validSize)));
-        setTotalElements((vRes as any).length);
-      }
-      const tList = await adminApi.getVocabTypes();
-      const tagList = await adminApi.getUseCaseTags();
-      const planList = await adminApi.getSubscriptionPlans();
+      const [tList, tagList, planList] = await Promise.all([
+        adminApi.getVocabTypes(),
+        adminApi.getUseCaseTags(),
+        adminApi.getSubscriptionPlans(),
+      ]);
       setVocabTypes(tList);
       setUseCaseTags(tagList);
       setSubscriptionPlans(planList);
@@ -90,26 +91,104 @@ export default function AdminDashboardPage() {
         navigate('/', { replace: true });
         return;
       }
-      addToast('Failed to load admin data', 'error');
-    } finally {
-      setIsLoading(false);
+      addToast('Failed to load admin metadata', 'error');
     }
-  };
+  }, [addToast, navigate]);
 
   useEffect(() => {
-    loadData(0, pageSize);
-  }, []);
+    loadMetadata();
+  }, [loadMetadata]);
 
-  // Filtered Vocabs
+  // Load vocabulary rows (search mode via GET /admin/serach, browse mode via GET /admin/allVocabs)
+  useEffect(() => {
+    if (prevQueryRef.current !== trimmedDebouncedQuery) {
+      prevQueryRef.current = trimmedDebouncedQuery;
+      if (page !== 0) {
+        setPage(0);
+        return;
+      }
+    }
+
+    const controller = new AbortController();
+    const requestSeq = ++requestSeqRef.current;
+
+    const fetchVocabRows = async () => {
+      setIsLoading(true);
+      try {
+        if (trimmedDebouncedQuery.length > 0) {
+          const results = await adminApi.searchVocabsForAdmin(
+            trimmedDebouncedQuery,
+            page,
+            pageSize,
+            controller.signal
+          );
+          if (controller.signal.aborted || requestSeq !== requestSeqRef.current) return;
+          setVocabs(results);
+        } else {
+          const vRes = await adminApi.getVocabs(page, pageSize, 'id', controller.signal);
+          if (controller.signal.aborted || requestSeq !== requestSeqRef.current) return;
+          if (vRes && Array.isArray(vRes.content)) {
+            setVocabs(vRes.content);
+            setTotalPages(vRes.totalPages);
+            setTotalElements(vRes.totalElements);
+          } else if (Array.isArray(vRes)) {
+            setVocabs(vRes);
+            setTotalPages(Math.max(1, Math.ceil((vRes as any).length / pageSize)));
+            setTotalElements((vRes as any).length);
+          }
+        }
+      } catch (err: any) {
+        if (
+          axios.isCancel(err) ||
+          controller.signal.aborted ||
+          requestSeq !== requestSeqRef.current
+        ) {
+          return;
+        }
+        const status = err?.response?.status;
+        if (status === 403 || status === 401) {
+          addToast('Access Denied: Administrator permissions required.', 'error');
+          navigate('/', { replace: true });
+          return;
+        }
+        addToast(
+          trimmedDebouncedQuery.length > 0
+            ? 'Failed to search vocabulary'
+            : 'Failed to load admin vocabulary',
+          'error'
+        );
+      } finally {
+        if (!controller.signal.aborted && requestSeq === requestSeqRef.current) {
+          setIsLoading(false);
+        }
+      }
+    };
+
+    fetchVocabRows();
+
+    return () => {
+      controller.abort();
+    };
+  }, [trimmedDebouncedQuery, page, pageSize, refreshTick, addToast, navigate]);
+
+  const handleRefreshAll = () => {
+    loadMetadata();
+    setRefreshTick((t) => t + 1);
+  };
+
+  const handleClearSearch = () => {
+    setSearchQuery('');
+    setPage(0);
+  };
+
+  const hasDropdownFilters =
+    selectedTypeFilter !== 'ALL' ||
+    selectedTagFilter !== 'ALL' ||
+    selectedTierFilter !== 'ALL';
+
+  // Client-side dropdown filters (Type, Exam Tag, Access Tier) applied to active rows
   const filteredVocabs = useMemo(() => {
     return vocabs.filter((item) => {
-      const q = searchQuery.toLowerCase().trim();
-      const matchesSearch =
-        !q ||
-        item.vocab.toLowerCase().includes(q) ||
-        item.meaning.toLowerCase().includes(q) ||
-        (item.trick && item.trick.toLowerCase().includes(q));
-
       const matchesType =
         selectedTypeFilter === 'ALL' ||
         item.vocabType.toUpperCase() === selectedTypeFilter.toUpperCase();
@@ -122,9 +201,9 @@ export default function AdminDashboardPage() {
         selectedTierFilter === 'ALL' ||
         (selectedTierFilter === 'PREMIUM' ? Boolean(item.isPremium) : !item.isPremium);
 
-      return matchesSearch && matchesType && matchesTag && matchesTier;
+      return matchesType && matchesTag && matchesTier;
     });
-  }, [vocabs, searchQuery, selectedTypeFilter, selectedTagFilter, selectedTierFilter]);
+  }, [vocabs, selectedTypeFilter, selectedTagFilter, selectedTierFilter]);
 
   const handleToggleVocabTier = async (item: Vocab & { message?: string }) => {
     setTogglingTierId(item.id);
@@ -163,21 +242,7 @@ export default function AdminDashboardPage() {
       await adminApi.createVocab(formData);
       addToast(`Added "${formData.vocab}" to library!`, 'success');
     }
-    loadData();
-  };
-
-  // Handlers for Delete Vocab
-  const handleConfirmDelete = async () => {
-    if (!deletingId) return;
-    try {
-      await adminApi.deleteVocab(deletingId);
-      addToast('Vocabulary entry deleted successfully.', 'success');
-      loadData();
-    } catch (err) {
-      addToast('Failed to delete vocabulary entry', 'error');
-    } finally {
-      setDeletingId(null);
-    }
+    handleRefreshAll();
   };
 
   return (
@@ -210,7 +275,7 @@ export default function AdminDashboardPage() {
 
             <div className="flex items-center gap-3 shrink-0">
               <button
-                onClick={() => loadData(page, pageSize)}
+                onClick={handleRefreshAll}
                 className="flex items-center gap-2 px-4 py-2.5 rounded-xl font-semibold text-xs text-ink-soft hover:text-ink bg-black/5 dark:bg-white/5 hover:bg-black/10 transition-all border-none cursor-pointer"
                 title="Refresh Admin Data"
               >
@@ -292,7 +357,7 @@ export default function AdminDashboardPage() {
               }`}
             >
               <BookOpen size={16} />
-              Vocabulary Library ({filteredVocabs.length})
+              Vocabulary Library ({isSearchMode ? filteredVocabs.length : totalElements})
             </button>
 
             <button
@@ -329,14 +394,26 @@ export default function AdminDashboardPage() {
                 
                 {/* Search input */}
                 <div className="relative w-full md:max-w-md">
-                  <Search size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-ink-soft" />
+                  <Search size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-ink-soft pointer-events-none" />
                   <input
                     type="text"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="Search by word, meaning, or trick..."
-                    className="w-full bg-cream rounded-xl py-2.5 pl-10 pr-4 text-xs font-medium text-ink placeholder:text-ink-soft/60 border border-black/10 dark:border-white/10 focus:outline-none focus:ring-2 focus:ring-orange-500/40"
+                    aria-label="Search vocabulary"
+                    className="w-full bg-cream rounded-xl py-2.5 pl-10 pr-9 text-xs font-medium text-ink placeholder:text-ink-soft/60 border border-black/10 dark:border-white/10 focus:outline-none focus:ring-2 focus:ring-orange-500/40"
                   />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      onClick={handleClearSearch}
+                      aria-label="Clear search"
+                      title="Clear search"
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-lg text-ink-soft hover:text-ink hover:bg-black/10 dark:hover:bg-white/10 bg-transparent border-none cursor-pointer transition-colors"
+                    >
+                      <X size={14} />
+                    </button>
+                  )}
                 </div>
 
                 {/* Dropdown Filters */}
@@ -354,7 +431,7 @@ export default function AdminDashboardPage() {
                     <option value="ALL">All Types</option>
                     {vocabTypes.map((t) => (
                       <option key={t.id} value={t.name}>
-                        {t.name}
+                        {formatVocabTypeLabel(t.name)}
                       </option>
                     ))}
                   </select>
@@ -402,10 +479,27 @@ export default function AdminDashboardPage() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-black/5 dark:divide-white/5 text-xs text-ink">
-                      {filteredVocabs.length === 0 ? (
+                      {isLoading ? (
                         <tr>
                           <td colSpan={7} className="text-center py-16 text-ink-soft font-medium">
-                            No vocabulary entries found matching your search.
+                            <div className="inline-flex items-center gap-2.5">
+                              <RefreshCw size={15} className="animate-spin text-orange-500" />
+                              <span>
+                                {isSearchMode
+                                  ? `Searching vocabulary for "${trimmedDebouncedQuery}"...`
+                                  : 'Loading vocabulary entries...'}
+                              </span>
+                            </div>
+                          </td>
+                        </tr>
+                      ) : filteredVocabs.length === 0 ? (
+                        <tr>
+                          <td colSpan={7} className="text-center py-16 text-ink-soft font-medium">
+                            {isSearchMode
+                              ? `No matching vocabulary entries found for "${trimmedDebouncedQuery}"${
+                                  hasDropdownFilters ? ' with the selected filters' : ''
+                                }.`
+                              : 'No vocabulary entries found matching your filters.'}
                           </td>
                         </tr>
                       ) : (
@@ -440,7 +534,7 @@ export default function AdminDashboardPage() {
 
                             <td className="py-4 px-5">
                               <span className="font-semibold text-[10px] text-orange-500 bg-orange-500/10 border border-orange-500/20 px-2.5 py-1 rounded-full uppercase tracking-wider">
-                                {item.vocabType}
+                                {formatVocabTypeLabel(item.vocabType)}
                               </span>
                             </td>
 
@@ -494,13 +588,6 @@ export default function AdminDashboardPage() {
                                 >
                                   <Edit3 size={15} />
                                 </button>
-                                <button
-                                  onClick={() => setDeletingId(item.id)}
-                                  className="p-2 rounded-lg text-red-500 hover:bg-red-500/10 transition-all border-none bg-transparent cursor-pointer"
-                                  title="Delete entry"
-                                >
-                                  <Trash2 size={15} />
-                                </button>
                               </div>
                             </td>
                           </tr>
@@ -512,52 +599,80 @@ export default function AdminDashboardPage() {
 
                 {/* ─── Pagination Bar ─── */}
                 <div className="flex flex-col sm:flex-row items-center justify-between gap-4 p-4 border-t border-black/5 dark:border-white/10 bg-black/5 dark:bg-white/5 text-xs text-ink-soft">
-                  <div className="flex items-center gap-2">
-                    <span>Showing</span>
-                    <span className="font-bold text-ink">
-                      {totalElements === 0 ? 0 : page * pageSize + 1}–{Math.min((page + 1) * pageSize, totalElements)}
-                    </span>
-                    <span>of</span>
-                    <span className="font-bold text-ink">{totalElements}</span>
-                    <span>entries</span>
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    {isSearchMode ? (
+                      <>
+                        <span>Showing</span>
+                        <span className="font-bold text-ink">{filteredVocabs.length}</span>
+                        <span>{filteredVocabs.length === 1 ? 'result' : 'results'}</span>
+                        <span>·</span>
+                        <span>Page</span>
+                        <span className="font-bold text-ink">{page + 1}</span>
+                        {hasDropdownFilters && (
+                          <span className="text-ink-soft/80">
+                            (filtered from {vocabs.length} matching)
+                          </span>
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        <span>Showing</span>
+                        <span className="font-bold text-ink">
+                          {totalElements === 0 ? 0 : page * pageSize + 1}–{Math.min((page + 1) * pageSize, totalElements)}
+                        </span>
+                        <span>of</span>
+                        <span className="font-bold text-ink">{totalElements}</span>
+                        <span>entries</span>
+                        {hasDropdownFilters && (
+                          <span className="text-ink-soft/80">
+                            ({filteredVocabs.length} shown after filters)
+                          </span>
+                        )}
+                      </>
+                    )}
                   </div>
 
                   <div className="flex items-center gap-2">
                     <button
-                      onClick={() => loadData(page - 1, pageSize)}
+                      onClick={() => setPage((p) => Math.max(0, p - 1))}
                       disabled={page === 0 || isLoading}
                       className="px-3 py-1.5 rounded-xl bg-cream border border-black/10 dark:border-white/10 text-ink font-semibold disabled:opacity-40 disabled:cursor-not-allowed hover:bg-black/10 dark:hover:bg-white/10 transition-all cursor-pointer flex items-center gap-1"
                     >
                       <ChevronLeft size={14} /> Previous
                     </button>
 
-                    <div className="flex items-center gap-1">
-                      {Array.from({ length: totalPages }, (_, i) => i).map((p) => {
-                        if (totalPages > 7 && Math.abs(p - page) > 2 && p !== 0 && p !== totalPages - 1) {
-                          if (p === 1 && page > 3) return <span key={p} className="px-1 text-ink-soft">…</span>;
-                          if (p === totalPages - 2 && page < totalPages - 4) return <span key={p} className="px-1 text-ink-soft">…</span>;
-                          return null;
-                        }
-                        return (
-                          <button
-                            key={p}
-                            onClick={() => loadData(p, pageSize)}
-                            disabled={isLoading}
-                            className={`w-8 h-8 rounded-xl font-semibold text-xs border-none cursor-pointer transition-all ${
-                              p === page
-                                ? 'bg-orange-500 text-white font-bold shadow-sm'
-                                : 'bg-cream text-ink-soft hover:text-ink hover:bg-black/10 dark:hover:bg-white/10'
-                            }`}
-                          >
-                            {p + 1}
-                          </button>
-                        );
-                      })}
-                    </div>
+                    {!isSearchMode && (
+                      <div className="flex items-center gap-1">
+                        {Array.from({ length: totalPages }, (_, i) => i).map((p) => {
+                          if (totalPages > 7 && Math.abs(p - page) > 2 && p !== 0 && p !== totalPages - 1) {
+                            if (p === 1 && page > 3) return <span key={p} className="px-1 text-ink-soft">…</span>;
+                            if (p === totalPages - 2 && page < totalPages - 4) return <span key={p} className="px-1 text-ink-soft">…</span>;
+                            return null;
+                          }
+                          return (
+                            <button
+                              key={p}
+                              onClick={() => setPage(p)}
+                              disabled={isLoading}
+                              className={`w-8 h-8 rounded-xl font-semibold text-xs border-none cursor-pointer transition-all ${
+                                p === page
+                                  ? 'bg-orange-500 text-white font-bold shadow-sm'
+                                  : 'bg-cream text-ink-soft hover:text-ink hover:bg-black/10 dark:hover:bg-white/10'
+                              }`}
+                            >
+                              {p + 1}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
 
                     <button
-                      onClick={() => loadData(page + 1, pageSize)}
-                      disabled={page >= totalPages - 1 || isLoading}
+                      onClick={() => setPage((p) => p + 1)}
+                      disabled={
+                        isLoading ||
+                        (isSearchMode ? vocabs.length < pageSize : page >= totalPages - 1)
+                      }
                       className="px-3 py-1.5 rounded-xl bg-cream border border-black/10 dark:border-white/10 text-ink font-semibold disabled:opacity-40 disabled:cursor-not-allowed hover:bg-black/10 dark:hover:bg-white/10 transition-all cursor-pointer flex items-center gap-1"
                     >
                       Next <ChevronRight size={14} />
@@ -571,7 +686,7 @@ export default function AdminDashboardPage() {
                       onChange={(e) => {
                         const newSize = Number(e.target.value);
                         setPageSize(newSize);
-                        loadData(0, newSize);
+                        setPage(0);
                       }}
                       className="bg-cream text-ink text-xs font-semibold rounded-xl py-1 px-2.5 border border-black/10 dark:border-white/10 focus:outline-none cursor-pointer"
                     >
@@ -597,7 +712,7 @@ export default function AdminDashboardPage() {
           {activeTab === 'plans' && (
             <SubscriptionPlanManager
               plans={subscriptionPlans}
-              onRefresh={() => loadData(page, pageSize)}
+              onRefresh={handleRefreshAll}
             />
           )}
         </div>
@@ -629,32 +744,6 @@ export default function AdminDashboardPage() {
           isOpen={Boolean(previewingCard)}
           onClose={() => setPreviewingCard(null)}
         />
-      )}
-
-      {/* ─── DELETE CONFIRMATION MODAL ─── */}
-      {deletingId && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
-          <div className="bg-cream-card rounded-2xl p-6 max-w-sm w-full border border-black/10 dark:border-white/10 shadow-2xl font-inter">
-            <h3 className="font-bricolage text-lg font-bold text-ink mb-2">Delete Vocabulary Entry</h3>
-            <p className="text-xs text-ink-soft mb-6 leading-relaxed">
-              Are you sure you want to delete vocabulary entry #{deletingId}? This action cannot be undone.
-            </p>
-            <div className="flex items-center justify-end gap-3">
-              <button
-                onClick={() => setDeletingId(null)}
-                className="px-4 py-2 rounded-xl text-xs font-semibold text-ink-soft bg-black/5 dark:bg-white/5 hover:bg-black/10 border-none cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={handleConfirmDelete}
-                className="px-4 py-2 rounded-xl text-xs font-bold text-white bg-red-500 hover:bg-red-600 shadow-sm border-none cursor-pointer"
-              >
-                Confirm Delete
-              </button>
-            </div>
-          </div>
-        </div>
       )}
     </>
   );

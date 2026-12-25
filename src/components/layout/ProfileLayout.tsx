@@ -1,5 +1,5 @@
-import { useEffect } from 'react';
-import { NavLink, Outlet, useNavigate } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { Home, Bookmark, LogOut, BarChart2, Settings, HelpCircle, MessageSquare, Target, BookOpen } from 'lucide-react';
 import { useAuthStore } from '../../store/useAuthStore';
 import { useUIStore } from '../../store/useUIStore';
@@ -7,6 +7,7 @@ import { authApi } from '../../api/endpoints/auth.api';
 import { logger } from '../../utils/logger';
 import { Navbar } from './Navbar';
 import { Footer } from './Footer';
+import { FeedbackModal } from '../feedback/FeedbackModal';
 
 const NAV_SECTIONS = [
   {
@@ -36,6 +37,7 @@ export function ProfileSidebar() {
   const { logout } = useAuthStore();
   const { addToast } = useUIStore();
   const navigate = useNavigate();
+  const [isFeedbackOpen, setIsFeedbackOpen] = useState(false);
 
   const handleLogout = () => {
     logout();
@@ -92,11 +94,18 @@ export function ProfileSidebar() {
       <div className="mt-8 flex flex-col gap-4">
         {/* Help & Feedback */}
         <div className="flex flex-col gap-1">
-          <button className="flex items-center gap-3 px-3 py-2 rounded-[10px] text-[14px] font-inter font-medium text-[#64748b] dark:text-ink-soft bg-transparent border-none cursor-pointer hover:bg-black/5 dark:hover:bg-white/5 hover:text-[#0f172a] dark:hover:text-[#f8fafc] text-left transition-colors">
+          <Link
+            to="/faq"
+            className="flex items-center gap-3 px-3 py-2 rounded-[10px] text-[14px] font-inter font-medium text-[#64748b] dark:text-ink-soft hover:bg-black/5 dark:hover:bg-white/5 hover:text-[#0f172a] dark:hover:text-[#f8fafc] transition-colors no-underline"
+          >
             <HelpCircle size={18} />
             Help
-          </button>
-          <button className="flex items-center gap-3 px-3 py-2 rounded-[10px] text-[14px] font-inter font-medium text-[#64748b] dark:text-ink-soft bg-transparent border-none cursor-pointer hover:bg-black/5 dark:hover:bg-white/5 hover:text-[#0f172a] dark:hover:text-[#f8fafc] text-left transition-colors">
+          </Link>
+          <button
+            type="button"
+            onClick={() => setIsFeedbackOpen(true)}
+            className="flex items-center gap-3 px-3 py-2 rounded-[10px] text-[14px] font-inter font-medium text-[#64748b] dark:text-ink-soft bg-transparent border-none cursor-pointer hover:bg-black/5 dark:hover:bg-white/5 hover:text-[#0f172a] dark:hover:text-[#f8fafc] text-left transition-colors"
+          >
             <MessageSquare size={18} />
             Feedback
           </button>
@@ -109,6 +118,7 @@ export function ProfileSidebar() {
           </button>
         </div>
       </div>
+      <FeedbackModal isOpen={isFeedbackOpen} onClose={() => setIsFeedbackOpen(false)} />
     </aside>
   );
 }

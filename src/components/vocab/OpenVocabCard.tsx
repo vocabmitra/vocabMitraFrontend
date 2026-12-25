@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { X, ExternalLink, Info, Lightbulb, PenLine, Volume2, Crown, Lock, ArrowRight } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import type { VocabCard as VocabCardType } from '../../types';
-import { parseUseCaseTags, isSubscribedRole, isAdminRole } from '../../types';
+import { parseUseCaseTags, isSubscribedRole, isAdminRole, formatVocabTypeLabel } from '../../types';
 import { useAuthStore } from '../../store/useAuthStore';
 import { MarkAsLearnedToggleButton } from './MarkAsLearnedToggleButton';
 import { BookmarkToggleButton } from './BookmarkToggleButton';
@@ -28,7 +28,10 @@ export function OpenVocabCard({ vocabCard, isOpen, onClose }: OpenVocabCardProps
       : vocabCard) as any;
   const tags = parseUseCaseTags(vocab?.useCaseTag || '');
   const isPremiumWord = Boolean(vocab?.isPremium);
-  const isLocked = isPremiumWord && !hasProAccess;
+  const hasHiddenFields = Boolean(
+    vocab?.isHiddenFields || (!vocab?.meaning && !vocab?.trick && !vocab?.example)
+  );
+  const isLocked = (isPremiumWord && !hasProAccess) || hasHiddenFields;
 
   // Close on ESC
   useEffect(() => {
@@ -101,7 +104,7 @@ export function OpenVocabCard({ vocabCard, isOpen, onClose }: OpenVocabCardProps
           {/* Type & Audio */}
           <div className="flex items-center gap-4 mb-6">
             <div className="font-inter text-[13px] font-bold tracking-widest text-[#64748b] dark:text-[#94a3b8] uppercase">
-              / {vocab.vocabType} /
+              / {formatVocabTypeLabel(vocab.vocabType)} /
             </div>
             <button className="w-10 h-10 flex items-center justify-center bg-white dark:bg-white/10 rounded-full shadow-sm text-[#0f172a] dark:text-[#f8fafc] hover:bg-gray-50 dark:hover:bg-white/20 transition-colors border border-gray-100 dark:border-white/10">
               <Volume2 size={18} strokeWidth={2.5} />

@@ -60,8 +60,8 @@ export function ShrinkVocabCard({ vocabCard, tag, onClick }: ShrinkVocabCardProp
   const hash = wordTitle.split('').reduce((acc: number, char: string) => acc + char.charCodeAt(0), 0);
   const theme = PASTEL_THEMES[hash % PASTEL_THEMES.length];
 
-  // Derive default tag if not passed
-  const displayTag = tag || `CUET 2024`;
+  // Derive tag from real API useCaseTag or vocabType
+  const displayTag = tag || vocabObj?.useCaseTag || vocabObj?.vocabType || 'VOCAB';
 
   return (
     <div

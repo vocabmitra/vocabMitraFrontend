@@ -13,6 +13,11 @@ const HomePage = lazy(() => import('../pages/HomePage'));
 const VocabPage = lazy(() => import('../pages/VocabPage'));
 const PlansPage = lazy(() => import('../pages/PlansPage'));
 const AuthPage = lazy(() => import('../pages/AuthPage'));
+const ResetPasswordPage = lazy(() => import('../pages/ResetPasswordPage'));
+const OurApproachPage = lazy(() => import('../pages/OurApproachPage'));
+const HowItWorksPage = lazy(() => import('../pages/HowItWorksPage'));
+const FaqPage = lazy(() => import('../pages/FaqPage'));
+const PaymentPolicyPage = lazy(() => import('../pages/PaymentPolicyPage'));
 const ProfileLayout = lazy(() => import('../components/layout/ProfileLayout'));
 const DashboardView = lazy(() => import('../pages/profile/DashboardView'));
 const UserWordListPage = lazy(() => import('../features/profile/UserWordListPage'));
@@ -114,6 +119,11 @@ export function AppRouter() {
               </NonAdminRoute>
             }
           />
+          <Route path="/our-approach" element={<OurApproachPage />} />
+          <Route path="/how-it-works" element={<HowItWorksPage />} />
+          <Route path="/faq" element={<FaqPage />} />
+          <Route path="/payment-policy" element={<PaymentPolicyPage />} />
+          <Route path="/refund-policy" element={<Navigate to="/payment-policy" replace />} />
 
           {/* Auth — redirect away if already logged in */}
           <Route
@@ -124,6 +134,7 @@ export function AppRouter() {
               </AuthRedirect>
             }
           />
+          <Route path="/reset-password" element={<ResetPasswordPage />} />
 
           {/* Protected routes — profile section */}
           <Route

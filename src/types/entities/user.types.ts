@@ -9,6 +9,7 @@ export interface SignupRequest {
   username: string;
   email: string;
   password: string;
+  referralCode?: string;
 }
 
 export interface SignupResponse {
@@ -54,7 +55,12 @@ export interface ProfileResponse {
   // Daily Streak fields
   currentStreak: number;
   maxStreak: number;
-  isStreakActiveToday: boolean;
+  streakActiveToday: boolean;
+  isStreakActiveToday?: boolean;
+
+  // Referral Wallet fields
+  myReferralCode?: string;
+  referralPoint?: number;
 }
 
 export interface AuthUser {

@@ -15,9 +15,12 @@ const axiosInstance = axios.create({
 axiosInstance.interceptors.request.use(
   (config) => {
     const url = config.url || '';
-    const isPublicAuthEndpoint = url.includes('/auth/login') || url.includes('/auth/signUp');
+    const isTrulyPublicEndpoint =
+      url.includes('/auth/') ||
+      url.includes('/vocabs/public/') ||
+      url.includes('/subscription/public');
 
-    if (isPublicAuthEndpoint) {
+    if (isTrulyPublicEndpoint) {
       return config;
     }
 
@@ -41,8 +44,9 @@ axiosInstance.interceptors.request.use(
     }
 
     if (isNonEmptyToken(token)) {
+      const rawJwt = token.trim().replace(/^Bearer\s+/i, '');
       config.headers = config.headers || {};
-      config.headers.Authorization = `Bearer ${token}`;
+      config.headers.Authorization = `Bearer ${rawJwt}`;
     }
     return config;
   },
@@ -66,7 +70,7 @@ axiosInstance.interceptors.response.use(
        errorMessage.toLowerCase().includes('jwt expired') ||
        errorMessage.toLowerCase().includes('token expired'));
 
-    const isAuthRequest = requestUrl.includes('/auth/login') || requestUrl.includes('/auth/signUp');
+    const isAuthRequest = requestUrl.includes('/auth/');
 
     // 401 Unauthorized OR 403 token expiration: clean up auth state and redirect to /auth
     if ((status === 401 || isTokenExpiredOn403) && !isAuthRequest) {

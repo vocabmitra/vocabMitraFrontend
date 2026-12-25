@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { X, Sparkles, AlertCircle, Check, Crown } from 'lucide-react';
 import type { VocabInput, AdminCategoryItem } from '../../api/endpoints/admin.api';
-import { VOCAB_TYPES, USE_CASE_TAGS } from '../../types/entities/vocab.types';
+import { VOCAB_TYPES, VOCAB_TYPE_LABELS, USE_CASE_TAGS } from '../../types/entities/vocab.types';
 
 interface VocabFormModalProps {
   isOpen: boolean;
@@ -42,12 +42,12 @@ export function VocabFormModal({
       setVocabType(initialData.vocabType || (vocabTypes[0]?.name ?? 'WORD'));
       const parsedTags = (initialData.useCaseTag || '')
         .split(',')
-        .map((t) => t.trim())
+        .map((t) => t.trim().toUpperCase())
         .filter(Boolean);
       
       const presetList = USE_CASE_TAGS as readonly string[];
-      const presetFound = parsedTags.filter((t) => presetList.includes(t.toUpperCase()));
-      const customFound = parsedTags.filter((t) => !presetList.includes(t.toUpperCase()));
+      const presetFound = parsedTags.filter((t) => presetList.includes(t));
+      const customFound = parsedTags.filter((t) => !presetList.includes(t));
 
       setSelectedTags(presetFound);
       setCustomTagInput(customFound.join(', '));
@@ -121,9 +121,9 @@ export function VocabFormModal({
 
     const manualTags = customTagInput
       .split(',')
-      .map((t) => t.trim().replace(/[^a-zA-Z0-9_\-\s]/g, '').toUpperCase())
+      .map((t) => t.trim().toUpperCase())
       .filter((t) => t.length > 0 && t.length <= 30);
-    const combinedTags = Array.from(new Set([...selectedTags, ...manualTags]));
+    const combinedTags = Array.from(new Set([...selectedTags.map((t) => t.toUpperCase()), ...manualTags]));
 
     if (combinedTags.length === 0) {
       setError('At least one Use Case Tag / Exam Category is required.');
@@ -157,12 +157,14 @@ export function VocabFormModal({
     }
   };
 
-  // Compute live combined tags preview
+  // Compute live combined tags preview (auto-normalized to uppercase)
   const previewManualTags = customTagInput
     .split(',')
-    .map((t) => t.trim())
+    .map((t) => t.trim().toUpperCase())
     .filter(Boolean);
-  const previewCombined = Array.from(new Set([...selectedTags, ...previewManualTags]));
+  const previewCombined = Array.from(
+    new Set([...selectedTags.map((t) => t.toUpperCase()), ...previewManualTags])
+  );
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/65 backdrop-blur-sm animate-fade-in">
@@ -237,7 +239,7 @@ export function VocabFormModal({
                   >
                     {VOCAB_TYPES.map((t) => (
                       <option key={t} value={t} className="bg-cream text-ink">
-                        {t}
+                        {VOCAB_TYPE_LABELS[t]}
                       </option>
                     ))}
                   </select>
@@ -280,10 +282,10 @@ export function VocabFormModal({
                   <input
                     type="text"
                     value={customTagInput}
-                    onChange={(e) => setCustomTagInput(e.target.value)}
+                    onChange={(e) => setCustomTagInput(e.target.value.toUpperCase())}
                     placeholder="e.g. GMAT, BANKING, SAT, IELTS"
                     maxLength={150}
-                    className="w-full bg-cream rounded-xl py-2 px-3.5 text-sm text-ink border border-black/10 dark:border-white/10 focus:outline-none focus:ring-2 focus:ring-orange-500/40 transition-all placeholder:text-ink-soft/50 font-medium"
+                    className="w-full bg-cream rounded-xl py-2 px-3.5 text-sm text-ink border border-black/10 dark:border-white/10 focus:outline-none focus:ring-2 focus:ring-orange-500/40 transition-all placeholder:text-ink-soft/50 font-medium uppercase"
                   />
                 </div>
 

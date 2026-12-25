@@ -1,4 +1,5 @@
-import { Crown } from 'lucide-react';
+import { Crown, Lock } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import type { VocabCard as VocabCardType } from '../../types';
 import { BookmarkToggleButton } from './BookmarkToggleButton';
 
@@ -31,7 +32,15 @@ export function VocabCard({ vocabCard, onClick }: VocabCardProps) {
       : vocabCard) as any;
 
   const wordTitle = vocabObj?.vocab || vocabObj?.word || 'WORD';
-  const meaningText = vocabObj?.meaning || (vocabObj?.isPremium ? 'Unlock Vocab Mitra Pro to view full meaning & mnemonic.' : 'No description available.');
+  const isHiddenFields = Boolean(
+    vocabObj?.isHiddenFields ||
+      (!vocabObj?.meaning && !vocabObj?.trick && !vocabObj?.example)
+  );
+  const meaningText =
+    vocabObj?.meaning ||
+    (vocabObj?.isPremium || isHiddenFields
+      ? 'Upgrade to Vocab Mitra Pro to unlock full meaning, mnemonic & examples.'
+      : 'No description available.');
   const isBookmarked = Boolean(vocabCard?.isBookmarked ?? (vocabCard as any)?.bookmarked);
   const isPremiumWord = Boolean(vocabObj?.isPremium);
 
@@ -88,8 +97,8 @@ export function VocabCard({ vocabCard, onClick }: VocabCardProps) {
         </div>
       </div>
 
-      {/* Example Sentence Box */}
-      {exampleText && (
+      {/* Example Sentence Box or Hidden-Field Upgrade Prompt */}
+      {exampleText ? (
         <div
           className="mt-5 backdrop-blur-sm rounded-xl rounded-l-[4px] py-3.5 px-4 shadow-sm relative z-10 border"
           style={{
@@ -103,7 +112,29 @@ export function VocabCard({ vocabCard, onClick }: VocabCardProps) {
             {exampleText}
           </p>
         </div>
-      )}
+      ) : isHiddenFields ? (
+        <div
+          className="mt-5 backdrop-blur-sm rounded-xl rounded-l-[4px] py-3 px-4 shadow-sm relative z-10 border flex items-center justify-between gap-2"
+          style={{
+            background: 'var(--vcard-example-bg)',
+            borderColor: 'var(--vcard-example-border)',
+            borderLeftWidth: '5px',
+            borderLeftColor: theme.border,
+          }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <span className="inline-flex items-center gap-1.5 font-inter text-[12px] font-medium text-ink-soft">
+            <Lock size={13} className="text-[#ea580c] shrink-0" />
+            {vocabObj?.useCaseTag ? `Tag: ${vocabObj.useCaseTag}` : 'Details locked'}
+          </span>
+          <Link
+            to="/plans"
+            className="font-inter text-[12px] font-bold text-[#ea580c] hover:underline no-underline shrink-0"
+          >
+            Unlock Pro →
+          </Link>
+        </div>
+      ) : null}
     </div>
   );
 }
