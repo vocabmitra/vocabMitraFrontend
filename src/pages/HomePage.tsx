@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import axios from 'axios';
 import { useVocabStore } from '../store/useVocabStore';
 import { useNavigate } from 'react-router-dom';
 import { ArrowRight } from 'lucide-react';
@@ -7,7 +8,7 @@ import { Footer } from '../components/layout/Footer';
 import { VocabCard } from '../components/vocab/VocabCard';
 import { OpenVocabCard } from '../components/vocab/OpenVocabCard';
 import { CategoryBadge } from '../components/vocab/CategoryBadge';
-import { parseUseCaseTags } from '../types';
+import { parseUseCaseTags, formatVocabTypeLabel } from '../types';
 import type { VocabCard as VocabCardType } from '../types';
 import { vocabApi } from '../api/endpoints/vocab.api';
 import { HeroSection } from '../components/layout/HeroSection';
@@ -33,26 +34,35 @@ export default function HomePage() {
   const navigate = useNavigate();
   const [openCardId, setOpenCardId] = useState<number | null>(null);
 
-  const { vocabList, upsertVocabCards } = useVocabStore();
+  const vocabList = useVocabStore((s) => s.vocabList);
 
   const [wordOfTheDayId, setWordOfTheDayId] = useState<number | null>(null);
   const [previewCardIds, setPreviewCardIds] = useState<number[]>([]);
 
   useEffect(() => {
+    const controller = new AbortController();
+
     const fetchHomeData = async () => {
       try {
-        const res = await vocabApi.getVocabList({ size: 7 });
+        const res = await vocabApi.getVocabList({ size: 7, signal: controller.signal });
+        if (controller.signal.aborted) return;
         if (res.content.length > 0) {
-          upsertVocabCards(res.content);
+          useVocabStore.getState().upsertVocabCards(res.content);
           setWordOfTheDayId(res.content[0].vocab.id);
-          setPreviewCardIds(res.content.slice(1, 7).map(c => c.vocab.id));
+          setPreviewCardIds(res.content.slice(1, 7).map((c) => c.vocab.id));
         }
       } catch (err) {
+        if (axios.isCancel(err) || controller.signal.aborted) return;
         logger.error('Failed to fetch home data:', err);
       }
     };
+
     fetchHomeData();
-  }, [upsertVocabCards]);
+
+    return () => {
+      controller.abort();
+    };
+  }, []);
 
   const wordOfTheDay = vocabList.find(c => c.vocab.id === wordOfTheDayId) || null;
   const previewCards = previewCardIds.map(id => vocabList.find(c => c.vocab.id === id)).filter(Boolean) as VocabCardType[];
@@ -166,7 +176,7 @@ export default function HomePage() {
 
               {/* Type & Phonetic */}
               <div className="font-space text-sm text-ink-soft mb-6 ml-8">
-                / {wordOfTheDay.vocab.vocabType} /
+                / {formatVocabTypeLabel(wordOfTheDay.vocab.vocabType)} /
               </div>
 
               {/* Meaning */}

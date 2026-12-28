@@ -1,7 +1,9 @@
+import { useEffect } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { useAuthStore } from '../store/useAuthStore';
 import { AUTH_TOKEN_KEY } from '../utils/constants';
-import { isTokenExpired } from '../utils/jwt';
+import { isNonEmptyToken, isTokenExpired } from '../utils/jwt';
+import { isAdminRole } from '../types';
 
 interface ProtectedRouteProps {
   children: React.ReactNode;
@@ -15,28 +17,27 @@ export function ProtectedRoute({ children }: ProtectedRouteProps) {
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   const user = useAuthStore((s) => s.user);
   const storeToken = useAuthStore((s) => s.token);
+  const logout = useAuthStore((s) => s.logout);
   const location = useLocation();
 
-  const token = storeToken || localStorage.getItem(AUTH_TOKEN_KEY) || localStorage.getItem('vv-auth-token');
-  const hasValidToken = Boolean(token && token !== 'null' && token !== 'undefined' && token.trim() !== '');
+  const token = storeToken || localStorage.getItem(AUTH_TOKEN_KEY);
+  const hasValidToken = isNonEmptyToken(token);
+  const expired = hasValidToken && isTokenExpired(token);
 
-  // Proactively fail closed if token has expired
-  if (hasValidToken && isTokenExpired(token)) {
-    useAuthStore.getState().logout();
-    return <Navigate to="/auth" state={{ from: location }} replace />;
-  }
+  useEffect(() => {
+    if (expired) {
+      logout();
+    }
+  }, [expired, logout]);
 
-  const isLoggedIn = hasValidToken && (isAuthenticated || Boolean(user));
+  const isLoggedIn = hasValidToken && !expired && (isAuthenticated || Boolean(user));
 
   if (!isLoggedIn) {
     return <Navigate to="/auth" state={{ from: location }} replace />;
   }
 
   // Redirect Admin users away from user profile routes to /admin (if on /profile routes)
-  const roleUpper = user?.role ? String(user.role).toUpperCase() : '';
-  const isAdmin = roleUpper === 'ADMIN' || roleUpper === 'ROLE_ADMIN';
-
-  if (isAdmin && location.pathname.startsWith('/profile')) {
+  if (isAdminRole(user?.role) && location.pathname.startsWith('/profile')) {
     return <Navigate to="/admin" replace />;
   }
 

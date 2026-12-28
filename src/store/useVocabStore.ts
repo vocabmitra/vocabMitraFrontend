@@ -1,5 +1,6 @@
 import { create } from 'zustand';
-import type { VocabCard, UseCaseTag } from '../types';
+import axios from 'axios';
+import type { VocabCard, UseCaseTag, VocabType } from '../types';
 import { DEFAULT_PAGE_SIZE } from '../utils/constants';
 import { vocabApi } from '../api/endpoints/vocab.api';
 import { normalizeError, type AppError } from '../utils/errorHandler';
@@ -11,6 +12,7 @@ interface VocabStore {
 
   // Filters & search
   activeFilters: UseCaseTag[];
+  activeType: VocabType | null;
   searchQuery: string;
 
   // Pagination
@@ -18,10 +20,12 @@ interface VocabStore {
   pageSize: number;
   totalCount: number;
   totalPages: number;
+  hasMore: boolean;
 
   // Actions
-  fetchVocabs: () => Promise<void>;
+  fetchVocabs: (signal?: AbortSignal) => Promise<void>;
   setFilter: (tag: UseCaseTag) => void;     // toggles a tag on/off (multi-select)
+  setType: (type: VocabType | null) => void;
   clearFilters: () => void;
   setSearch: (q: string) => void;
   setPage: (page: number) => void;
@@ -39,12 +43,14 @@ export const useVocabStore = create<VocabStore>()((set, get) => ({
   error: null,
 
   activeFilters: [],
+  activeType: null,
   searchQuery: '',
 
   page: 0,
   pageSize: DEFAULT_PAGE_SIZE,
   totalCount: 0,
   totalPages: 0,
+  hasMore: false,
 
   upsertVocabCards: (cards) => {
     set((state) => {
@@ -61,47 +67,48 @@ export const useVocabStore = create<VocabStore>()((set, get) => ({
     });
   },
 
-  fetchVocabs: async () => {
-    const { page, pageSize, activeFilters, searchQuery } = get();
+  fetchVocabs: async (signal?: AbortSignal) => {
+    const { page, pageSize, searchQuery, activeType } = get();
     set({ isLoading: true, error: null });
 
     try {
-      const res = await vocabApi.getVocabList({
-        page,
-        size: pageSize,
-        q: searchQuery || undefined,
-        tag: activeFilters.length > 0 ? activeFilters.join(',') : undefined,
-      });
+      const trimmedSearch = searchQuery.trim();
+      let res;
 
-      let content = res.content || [];
-      // Enhanced multi-field search filtering across word, meaning, trick, example, tags, and type
-      if (searchQuery && searchQuery.trim().length > 0) {
-        const queryLower = searchQuery.trim().toLowerCase();
-        const matches = content.filter((item) => {
-          const v = item.vocab;
-          if (!v) return false;
-          return (
-            String(v.vocab || '').toLowerCase().includes(queryLower) ||
-            String(v.meaning || '').toLowerCase().includes(queryLower) ||
-            String(v.trick || '').toLowerCase().includes(queryLower) ||
-            String(v.example || '').toLowerCase().includes(queryLower) ||
-            String(v.useCaseTag || '').toLowerCase().includes(queryLower) ||
-            String(v.vocabType || '').toLowerCase().includes(queryLower)
-          );
+      if (trimmedSearch) {
+        res = await vocabApi.getVocabList({
+          page,
+          size: pageSize,
+          q: trimmedSearch,
+          signal,
         });
-        // Use matches if found within the returned set
-        if (matches.length > 0) {
-          content = matches;
-        }
+      } else if (activeType) {
+        res = await vocabApi.filterVocabsByType({
+          vocabType: activeType,
+          page,
+          size: pageSize,
+          sortBy: 'id',
+          signal,
+        });
+      } else {
+        res = await vocabApi.getVocabList({
+          page,
+          size: pageSize,
+          signal,
+        });
       }
 
+      if (signal?.aborted) return;
+
       set({
-        vocabList: content,
+        vocabList: res.content || [],
         totalCount: res.totalElements,
         totalPages: res.totalPages,
+        hasMore: !res.last,
         isLoading: false,
       });
     } catch (err) {
+      if (axios.isCancel(err) || signal?.aborted) return;
       set({ error: normalizeError(err), isLoading: false });
     }
   },
@@ -115,8 +122,12 @@ export const useVocabStore = create<VocabStore>()((set, get) => ({
     // Caller is responsible for triggering fetchVocabs after state update
   },
 
+  setType: (type) => {
+    set({ activeType: type, page: 0 });
+  },
+
   clearFilters: () => {
-    set({ activeFilters: [], page: 0 });
+    set({ activeFilters: [], activeType: null, page: 0 });
   },
 
   setSearch: (q) => {

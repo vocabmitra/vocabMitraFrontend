@@ -1,3 +1,5 @@
+import { Crown, Lock } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import type { VocabCard as VocabCardType } from '../../types';
 import { BookmarkToggleButton } from './BookmarkToggleButton';
 
@@ -30,8 +32,17 @@ export function VocabCard({ vocabCard, onClick }: VocabCardProps) {
       : vocabCard) as any;
 
   const wordTitle = vocabObj?.vocab || vocabObj?.word || 'WORD';
-  const meaningText = vocabObj?.meaning || 'No description available.';
+  const isHiddenFields = Boolean(
+    vocabObj?.isHiddenFields ||
+      (!vocabObj?.meaning && !vocabObj?.trick && !vocabObj?.example)
+  );
+  const meaningText =
+    vocabObj?.meaning ||
+    (vocabObj?.isPremium || isHiddenFields
+      ? 'Upgrade to Vocab Mitra Pro to unlock full meaning, mnemonic & examples.'
+      : 'No description available.');
   const isBookmarked = Boolean(vocabCard?.isBookmarked ?? (vocabCard as any)?.bookmarked);
+  const isPremiumWord = Boolean(vocabObj?.isPremium);
 
   // Use example if available, fallback to trick or first synonym
   const exampleText = vocabObj?.example || vocabObj?.trick || vocabObj?.mnemonics || vocabObj?.synonyms?.[0];
@@ -62,9 +73,17 @@ export function VocabCard({ vocabCard, onClick }: VocabCardProps) {
       {/* Top Section: Title & Bookmark */}
       <div className="flex items-start justify-between relative z-10 gap-3">
         <div className="flex flex-col pr-1 pt-1">
-          <h3 className="font-bricolage text-[20px] sm:text-[22px] font-bold text-ink leading-tight tracking-tight uppercase">
-            {wordTitle}
-          </h3>
+          <div className="flex items-center gap-2 flex-wrap">
+            <h3 className="font-bricolage text-[20px] sm:text-[22px] font-bold text-ink leading-tight tracking-tight uppercase">
+              {wordTitle}
+            </h3>
+            {isPremiumWord && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-orange-500/15 text-[#ea580c] dark:text-orange-400 font-inter text-[10px] font-extrabold uppercase tracking-wider">
+                <Crown size={10} className="fill-current" />
+                Pro
+              </span>
+            )}
+          </div>
           <p className="font-inter text-[14px] text-ink-soft leading-snug mt-2 line-clamp-2 pr-4">
             {meaningText}
           </p>
@@ -78,8 +97,8 @@ export function VocabCard({ vocabCard, onClick }: VocabCardProps) {
         </div>
       </div>
 
-      {/* Example Sentence Box */}
-      {exampleText && (
+      {/* Example Sentence Box or Hidden-Field Upgrade Prompt */}
+      {exampleText ? (
         <div
           className="mt-5 backdrop-blur-sm rounded-xl rounded-l-[4px] py-3.5 px-4 shadow-sm relative z-10 border"
           style={{
@@ -93,7 +112,29 @@ export function VocabCard({ vocabCard, onClick }: VocabCardProps) {
             {exampleText}
           </p>
         </div>
-      )}
+      ) : isHiddenFields ? (
+        <div
+          className="mt-5 backdrop-blur-sm rounded-xl rounded-l-[4px] py-3 px-4 shadow-sm relative z-10 border flex items-center justify-between gap-2"
+          style={{
+            background: 'var(--vcard-example-bg)',
+            borderColor: 'var(--vcard-example-border)',
+            borderLeftWidth: '5px',
+            borderLeftColor: theme.border,
+          }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <span className="inline-flex items-center gap-1.5 font-inter text-[12px] font-medium text-ink-soft">
+            <Lock size={13} className="text-[#ea580c] shrink-0" />
+            {vocabObj?.useCaseTag ? `Tag: ${vocabObj.useCaseTag}` : 'Details locked'}
+          </span>
+          <Link
+            to="/plans"
+            className="font-inter text-[12px] font-bold text-[#ea580c] hover:underline no-underline shrink-0"
+          >
+            Unlock Pro →
+          </Link>
+        </div>
+      ) : null}
     </div>
   );
 }

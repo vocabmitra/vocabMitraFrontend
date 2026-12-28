@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Tag, Layers, ShieldCheck } from 'lucide-react';
 import type { AdminCategoryItem } from '../../api/endpoints/admin.api';
+import { formatVocabTypeLabel } from '../../types';
 
 interface CategoryTagManagerProps {
   vocabTypes: AdminCategoryItem[];
@@ -88,11 +89,11 @@ export function CategoryTagManager({
           <div className="p-4 rounded-2xl bg-orange-500/10 border border-orange-500/20 text-orange-600 dark:text-orange-400 text-xs flex items-center gap-3">
             <ShieldCheck size={18} className="shrink-0" />
             <span>
-              Vocab types are system constants locked to <strong>WORD</strong>, <strong>PHRASE</strong>, and <strong>IDIOM</strong>.
+              Vocab types are system constants locked to <strong>WORD</strong>, <strong>PHRASE</strong>, <strong>IDIOM</strong>, and <strong>PHRASAL_VERB</strong>.
             </span>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
             {vocabTypes.map((item) => (
               <div
                 key={item.id}
@@ -100,11 +101,11 @@ export function CategoryTagManager({
               >
                 <div>
                   <div className="flex items-center justify-between gap-2 mb-3">
-                    <span className="font-bricolage text-lg font-bold text-ink uppercase tracking-wide">
-                      {item.name}
+                    <span className="font-bricolage text-lg font-bold text-ink tracking-wide">
+                      {formatVocabTypeLabel(item.name)}
                     </span>
                     <span className="text-[10px] font-bold text-green-500 bg-green-500/10 border border-green-500/20 rounded-full px-2.5 py-0.5 uppercase">
-                      Fixed System Type
+                      {item.name}
                     </span>
                   </div>
                   <p className="text-xs text-ink-soft leading-relaxed m-0">

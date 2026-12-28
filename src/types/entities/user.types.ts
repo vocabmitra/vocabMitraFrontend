@@ -9,6 +9,7 @@ export interface SignupRequest {
   username: string;
   email: string;
   password: string;
+  referralCode?: string;
 }
 
 export interface SignupResponse {
@@ -54,7 +55,12 @@ export interface ProfileResponse {
   // Daily Streak fields
   currentStreak: number;
   maxStreak: number;
-  isStreakActiveToday: boolean;
+  streakActiveToday: boolean;
+  isStreakActiveToday?: boolean;
+
+  // Referral Wallet fields
+  myReferralCode?: string;
+  referralPoint?: number;
 }
 
 export interface AuthUser {
@@ -65,6 +71,19 @@ export interface AuthUser {
   email: string;
   role: RoleType;
   createdAt: string;
+  subscriptionEndDate?: string | null;
+}
+
+export function isSubscribedRole(role?: string | null): boolean {
+  if (!role) return false;
+  const upper = String(role).toUpperCase();
+  return upper === 'SUBSCRIBED_USER' || upper === 'ROLE_SUBSCRIBED_USER';
+}
+
+export function isAdminRole(role?: string | null): boolean {
+  if (!role) return false;
+  const upper = String(role).toUpperCase();
+  return upper === 'ADMIN' || upper === 'ROLE_ADMIN';
 }
 
 /**

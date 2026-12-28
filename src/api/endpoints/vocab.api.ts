@@ -1,308 +1,405 @@
 import axiosInstance from '../axiosInstance';
-import type { VocabCard, Vocab } from '../../types';
-import type { ApiResponse, PaginatedResponse } from '../../types';
+import type { VocabCard, Vocab, VocabType } from '../../types';
+import { isSubscribedRole } from '../../types';
+import type { PaginatedResponse } from '../../types';
 import { useAuthStore } from '../../store/useAuthStore';
 import { AUTH_TOKEN_KEY } from '../../utils/constants';
+import { getJwtRole, isNonEmptyToken, isTokenExpired } from '../../utils/jwt';
 
 export interface VocabListParams {
   page?: number;         // 0-indexed (Spring pagination)
   size?: number;
-  q?: string;            // search query
-  tag?: string;          // comma-separated tags, e.g. "UPSC,GRE"
-  type?: string;         // vocabType filter
-  userId?: number;       // logged in user ID
+  q?: string;            // search query (routed to /search)
+  sortBy?: string;
+  signal?: AbortSignal;  // optional AbortSignal for request cancellation
+}
+
+const inFlightVocabListRequests = new Map<string, Promise<PaginatedResponse<VocabCard>>>();
+
+export interface FilterVocabsByTypeParams {
+  vocabType: VocabType;
+  page?: number;
+  size?: number;
+  sortBy?: string;
+  signal?: AbortSignal;
 }
 
 const VOCAB_BASE = '/vocabs';
-const USER_BASE = '/user';
+const USER_PUBLIC_BASE = '/user/public';
+const USER_PRIVATE_BASE = '/user/private';
 
 /**
  * Retrieve current JWT auth token from all possible storage locations.
  */
 function getAuthToken(): string | null {
   const token = localStorage.getItem(AUTH_TOKEN_KEY) || localStorage.getItem('vv-auth-token');
-  if (token && token.trim() !== '' && token !== 'null' && token !== 'undefined') {
-    return token;
+  if (isNonEmptyToken(token)) {
+    return token.trim().replace(/^Bearer\s+/i, '');
   }
   const storeToken = useAuthStore.getState()?.token;
-  if (storeToken && storeToken.trim() !== '' && storeToken !== 'null') {
-    return storeToken;
+  if (isNonEmptyToken(storeToken)) {
+    return storeToken.trim().replace(/^Bearer\s+/i, '');
   }
   try {
     const persisted = localStorage.getItem('vv-auth');
     if (persisted) {
       const parsed = JSON.parse(persisted);
-      if (parsed?.state?.token) return parsed.state.token;
+      if (isNonEmptyToken(parsed?.state?.token)) {
+        return parsed.state.token.trim().replace(/^Bearer\s+/i, '');
+      }
     }
-  } catch (e) { /* ignore */ }
+  } catch { /* ignore */ }
   return null;
 }
 
 /**
- * Check if the user is authenticated.
+ * Check whether the current user has a valid, non-expired JWT session.
  */
-function isUserLoggedIn(): boolean {
+export function isAuthenticatedSession(): boolean {
   const token = getAuthToken();
-  if (token) return true;
+  return isNonEmptyToken(token) && !isTokenExpired(token);
+}
+
+/**
+ * Strictly verify whether the current session has SUBSCRIBED_USER access.
+ * Guests, free USER accounts, and ADMIN accounts return false and stay on /vocabs/public/*.
+ */
+export function isSubscribedSession(): boolean {
+  const token = getAuthToken();
+  if (!isNonEmptyToken(token) || isTokenExpired(token)) {
+    return false;
+  }
   const authState = useAuthStore.getState();
-  return Boolean(authState?.isAuthenticated || authState?.user);
+  const userRole = authState?.user?.role;
+  const jwtRole = getJwtRole(token);
+  return isSubscribedRole(userRole) || isSubscribedRole(jwtRole);
+}
+
+/**
+ * Normalize any backend vocab DTO into a unified VocabCard:
+ * - Page<VocabCardResponseDto>: { vocabResponse, learned, bookmarked }
+ * - VocabResponse: { id, vocab, vocabType, useCaseTag, trick, meaning, example, message, isPremium, updatedAt }
+ * - HiddenFieldVocabResponseDto: { id, vocab, vocabType, useCaseTag, updatedAt, isPremium }
+ */
+function mapToVocabCard(
+  item: any,
+  defaults: { isBookmarked?: boolean; isLearned?: boolean } = {}
+): VocabCard {
+  const vocabObj =
+    item && typeof item.vocabResponse === 'object' && item.vocabResponse !== null
+      ? item.vocabResponse
+      : item && typeof item.vocab === 'object' && item.vocab !== null
+      ? item.vocab
+      : item;
+
+  const hasHiddenFields =
+    vocabObj?.meaning === undefined &&
+    vocabObj?.trick === undefined &&
+    vocabObj?.example === undefined;
+
+  const vocab: Vocab = {
+    id: Number(vocabObj?.id ?? 0),
+    vocab: String(vocabObj?.vocab || vocabObj?.word || ''),
+    vocabType: (String(vocabObj?.vocabType || 'WORD').toUpperCase() as VocabType),
+    useCaseTag: String(vocabObj?.useCaseTag || '').trim().toUpperCase(),
+    trick: String(vocabObj?.trick || ''),
+    meaning: String(vocabObj?.meaning || ''),
+    example: String(vocabObj?.example || ''),
+    message: vocabObj?.message ?? null,
+    isPremium: Boolean(vocabObj?.isPremium),
+    isHiddenFields: hasHiddenFields,
+    updatedAt: vocabObj?.updatedAt ? String(vocabObj.updatedAt) : '',
+  };
+
+  return {
+    vocab,
+    isBookmarked: defaults.isBookmarked ?? Boolean(item?.bookmarked ?? item?.isBookmarked),
+    isLearned: defaults.isLearned ?? Boolean(item?.learned ?? item?.isLearned),
+  };
+}
+
+function extractPageArray(rawData: any): any[] {
+  if (Array.isArray(rawData)) return rawData;
+  if (Array.isArray(rawData?.content)) return rawData.content;
+  if (Array.isArray(rawData?.data)) return rawData.data;
+  if (Array.isArray(rawData?.data?.content)) return rawData.data.content;
+  return [];
 }
 
 export const vocabApi = {
   /**
-   * Get paginated vocab list.
-   * If logged in, uses GET /vocabs/private/all/user with Bearer JWT header
-   * If guest/not logged in, uses GET /vocabs/public/all
+   * Get paginated vocab list or search results.
+   * - SUBSCRIBED_USER -> GET /vocabs/private/all (or /vocabs/private/search)
+   * - Guest & free USER -> GET /vocabs/public/all (or /vocabs/public/search)
    */
   getVocabList: async (params: VocabListParams = {}): Promise<PaginatedResponse<VocabCard>> => {
-    const token = getAuthToken();
-    const isLoggedIn = isUserLoggedIn();
-    const url = isLoggedIn ? `${VOCAB_BASE}/private/all/user` : `${VOCAB_BASE}/public/all`;
+    const page = params.page ?? 0;
+    const size = params.size ?? 9;
+    const trimmedQuery = params.q?.trim();
 
-    const res = await axiosInstance.get<PaginatedResponse<any>>(url, {
-      params: {
-        page: params.page ?? 0,
-        size: params.size ?? 9,
-        sortBy: 'id',
-        ...(params.q ? { q: params.q } : {}),
-        ...(params.tag ? { tag: params.tag } : {}),
-        ...(params.type ? { type: params.type } : {}),
-      },
-      ...(token ? { headers: { Authorization: `Bearer ${token}` } } : {}),
-    });
+    if (trimmedQuery) {
+      return vocabApi.searchVocabs(trimmedQuery, page, size, params.signal);
+    }
 
-    const rawData = res.data;
-    const content: VocabCard[] = (rawData.content || []).map((item: any) => {
-      // 1. Private User Response ({ vocabResponse: {...}, bookmarked: true/false, learned: true/false })
-      if (item && item.vocabResponse && typeof item.vocabResponse === 'object') {
-        return {
-          vocab: item.vocabResponse as Vocab,
-          isBookmarked: Boolean(item.bookmarked ?? item.isBookmarked),
-          isLearned: Boolean(item.learned ?? item.isLearned),
-        };
+    const sortBy = params.sortBy || 'id';
+    const usePrivate = isSubscribedSession();
+    const url = usePrivate ? `${VOCAB_BASE}/private/all` : `${VOCAB_BASE}/public/all`;
+    const cacheKey = `${url}?page=${page}&size=${size}&sortBy=${sortBy}`;
+
+    if (!params.signal) {
+      const existing = inFlightVocabListRequests.get(cacheKey);
+      if (existing) {
+        return existing;
       }
-      // 2. Wrapped VocabCard ({ vocab: {...}, isBookmarked, isLearned })
-      if (item && item.vocab && typeof item.vocab === 'object') {
-        return {
-          vocab: item.vocab as Vocab,
-          isBookmarked: Boolean(item.isBookmarked ?? item.bookmarked),
-          isLearned: Boolean(item.isLearned ?? item.learned),
-        };
-      }
-      // 3. Raw Vocab entity ({ id, vocab: "Bear in mind", ... })
+    }
+
+    const requestPromise = (async (): Promise<PaginatedResponse<VocabCard>> => {
+      const res = await axiosInstance.get<PaginatedResponse<any>>(url, {
+        params: {
+          page,
+          size,
+          sortBy,
+        },
+        signal: params.signal,
+      });
+
+      const rawData = res.data;
+      const contentArray = extractPageArray(rawData);
+      const content = contentArray.map((item) => mapToVocabCard(item));
+
       return {
-        vocab: item as Vocab,
-        isBookmarked: Boolean(item?.isBookmarked ?? item?.bookmarked),
-        isLearned: Boolean(item?.isLearned ?? item?.learned),
+        content,
+        totalPages: Number(rawData?.totalPages ?? 1),
+        totalElements: Number(rawData?.totalElements ?? content.length),
+        size: Number(rawData?.size ?? size),
+        number: Number(rawData?.number ?? page),
+        first: Boolean(rawData?.first ?? page === 0),
+        last: Boolean(rawData?.last ?? true),
+        empty: Boolean(rawData?.empty ?? content.length === 0),
       };
+    })();
+
+    if (!params.signal) {
+      inFlightVocabListRequests.set(cacheKey, requestPromise);
+      requestPromise.finally(() => {
+        inFlightVocabListRequests.delete(cacheKey);
+      });
+    }
+
+    return requestPromise;
+  },
+
+  /**
+   * Search vocabularies via backend search endpoints.
+   * - SUBSCRIBED_USER -> GET /vocabs/private/search?query=...&page=...&size=... (returns VocabResponse[])
+   * - Guest & free USER -> GET /vocabs/public/search?query=...&page=...&size=... (returns HiddenFieldVocabResponseDto[])
+   */
+  searchVocabs: async (
+    query: string,
+    page: number = 0,
+    size: number = 20,
+    signal?: AbortSignal
+  ): Promise<PaginatedResponse<VocabCard>> => {
+    const usePrivate = isSubscribedSession();
+    const url = usePrivate ? `${VOCAB_BASE}/private/search` : `${VOCAB_BASE}/public/search`;
+
+    const res = await axiosInstance.get<any[]>(url, {
+      params: {
+        query,
+        page,
+        size,
+      },
+      signal,
     });
+
+    const rawArray = extractPageArray(res.data);
+    const content = rawArray.map((item) => mapToVocabCard(item));
+    const hasMore = content.length >= size;
 
     return {
-      ...rawData,
       content,
+      totalPages: hasMore ? page + 2 : Math.max(1, page + 1),
+      totalElements: page * size + content.length + (hasMore ? 1 : 0),
+      size,
+      number: page,
+      first: page === 0,
+      last: !hasMore,
+      empty: content.length === 0,
     };
   },
 
   /**
-   * Get a single vocab entry by ID.
-   * GET /vocab/:id
-   */
-  getVocabById: async (id: number): Promise<VocabCard> => {
-    const res = await axiosInstance.get<ApiResponse<VocabCard>>(`${VOCAB_BASE}/${id}`);
-    return res.data.data ?? (res.data as unknown as VocabCard);
-  },
-
-  /**
-   * Toggle bookmark state for the authenticated user.
-   * POST /user/bookmarkVocab?VocabId={vocabId}
+   * Toggle bookmark state for any logged-in user (USER / SUBSCRIBED_USER / ADMIN).
+   * POST /user/public/bookmarkVocab?vocabId={vocabId}
    */
   toggleBookmark: async (vocabId: number): Promise<string> => {
-    const res = await axiosInstance.post<string>(`${USER_BASE}/bookmarkVocab`, null, {
-      params: { VocabId: vocabId },
+    const res = await axiosInstance.post<string>(`${USER_PUBLIC_BASE}/bookmarkVocab`, null, {
+      params: { vocabId },
     });
-    return typeof res.data === 'string' ? res.data : 'Bookmark is successfull';
+    return typeof res.data === 'string' ? res.data : 'Bookmark updated successfully';
   },
 
   /**
-   * Toggle learned state for the authenticated user.
-   * POST /user/markVocabIsLearned?VocabId={vocabId}
+   * Toggle learned state for any logged-in user (USER / SUBSCRIBED_USER / ADMIN).
+   * POST /user/public/markVocabIsLearned?vocabId={vocabId}
    */
   toggleLearned: async (vocabId: number): Promise<string> => {
-    const res = await axiosInstance.post<string>(`${USER_BASE}/markVocabIsLearned`, null, {
-      params: { VocabId: vocabId },
+    const res = await axiosInstance.post<string>(`${USER_PUBLIC_BASE}/markVocabIsLearned`, null, {
+      params: { vocabId },
     });
     return typeof res.data === 'string' ? res.data : 'Word status updated successfully';
   },
 
   /**
-   * Get the authenticated user's bookmarked words (paginated).
+   * Get the subscribed user's bookmarked words (paginated Page<VocabResponse>).
    * GET /user/private/bookmarkedVocabs?page={page}&size={size}
    */
   getBookmarkedVocabs: async (
     page: number = 0,
     size: number = 10
   ): Promise<PaginatedResponse<VocabCard>> => {
-    const token = getAuthToken();
-
-    const res = await axiosInstance.get<PaginatedResponse<any> | any>(`${USER_BASE}/private/bookmarkedVocabs`, {
+    const res = await axiosInstance.get<PaginatedResponse<any> | any>(`${USER_PRIVATE_BASE}/bookmarkedVocabs`, {
       params: { page, size },
-      ...(token ? { headers: { Authorization: `Bearer ${token}` } } : {}),
     });
 
     const rawData = res.data;
-    const contentArray = Array.isArray(rawData?.content)
-      ? rawData.content
-      : Array.isArray(rawData?.data)
-      ? rawData.data
-      : Array.isArray(rawData)
-      ? rawData
-      : [];
-
-    const content: VocabCard[] = contentArray.map((item: any) => {
-      // If item.vocabResponse is an object, use it; if item.vocab is an object, use it; otherwise item itself is VocabResponse
-      const vocabObj =
-        item && typeof item.vocabResponse === 'object' && item.vocabResponse !== null
-          ? item.vocabResponse
-          : item && typeof item.vocab === 'object' && item.vocab !== null
-          ? item.vocab
-          : item;
-
-      const vocab: Vocab = {
-        id: Number(vocabObj.id),
-        vocab: String(vocabObj.vocab || vocabObj.word || ''),
-        vocabType: vocabObj.vocabType || 'word',
-        useCaseTag: vocabObj.useCaseTag || '',
-        trick: vocabObj.trick || '',
-        meaning: vocabObj.meaning || '',
-        example: vocabObj.example || '',
-        message: vocabObj.message ?? null,
-        updatedAt: vocabObj.updatedAt ? String(vocabObj.updatedAt) : '',
-      };
-
-      return {
-        vocab,
-        isBookmarked: true,
-        isLearned: Boolean(item?.isLearned ?? item?.learned ?? false),
-      };
-    });
+    const contentArray = extractPageArray(rawData);
+    const content = contentArray.map((item) => mapToVocabCard(item, { isBookmarked: true }));
 
     return {
       content,
-      totalPages: rawData?.totalPages ?? 1,
-      totalElements: rawData?.totalElements ?? content.length,
-      size: rawData?.size ?? size,
-      number: rawData?.number ?? page,
-      first: rawData?.first ?? page === 0,
-      last: rawData?.last ?? true,
-      empty: rawData?.empty ?? content.length === 0,
+      totalPages: Number(rawData?.totalPages ?? 1),
+      totalElements: Number(rawData?.totalElements ?? content.length),
+      size: Number(rawData?.size ?? size),
+      number: Number(rawData?.number ?? page),
+      first: Boolean(rawData?.first ?? page === 0),
+      last: Boolean(rawData?.last ?? true),
+      empty: Boolean(rawData?.empty ?? content.length === 0),
     };
   },
 
-  /**
-   * Get the authenticated user's bookmarked words.
-   * GET /user/private/bookmarkedVocabs
-   */
   getBookmarked: async (page = 0, size = 50): Promise<VocabCard[]> => {
     const res = await vocabApi.getBookmarkedVocabs(page, size);
     return res.content;
   },
 
   /**
-   * Get the authenticated user's learned words (paginated).
+   * Get the subscribed user's learned words (paginated Page<VocabResponse>).
    * GET /user/private/learnedVocabs?page={page}&size={size}
    */
   getLearnedVocabs: async (
     page: number = 0,
     size: number = 10
   ): Promise<PaginatedResponse<VocabCard>> => {
-    const token = getAuthToken();
-
-    const res = await axiosInstance.get<PaginatedResponse<any> | any>(`${USER_BASE}/private/learnedVocabs`, {
+    const res = await axiosInstance.get<PaginatedResponse<any> | any>(`${USER_PRIVATE_BASE}/learnedVocabs`, {
       params: { page, size },
-      ...(token ? { headers: { Authorization: `Bearer ${token}` } } : {}),
     });
 
     const rawData = res.data;
-    const contentArray = Array.isArray(rawData?.content)
-      ? rawData.content
-      : Array.isArray(rawData?.data)
-      ? rawData.data
-      : Array.isArray(rawData)
-      ? rawData
-      : [];
-
-    const content: VocabCard[] = contentArray.map((item: any) => {
-      const vocabObj =
-        item && typeof item.vocabResponse === 'object' && item.vocabResponse !== null
-          ? item.vocabResponse
-          : item && typeof item.vocab === 'object' && item.vocab !== null
-          ? item.vocab
-          : item;
-
-      const vocab: Vocab = {
-        id: Number(vocabObj.id),
-        vocab: String(vocabObj.vocab || vocabObj.word || ''),
-        vocabType: vocabObj.vocabType || 'word',
-        useCaseTag: vocabObj.useCaseTag || '',
-        trick: vocabObj.trick || '',
-        meaning: vocabObj.meaning || '',
-        example: vocabObj.example || '',
-        message: vocabObj.message ?? null,
-        updatedAt: vocabObj.updatedAt ? String(vocabObj.updatedAt) : '',
-      };
-
-      return {
-        vocab,
-        isLearned: true,
-        isBookmarked: Boolean(item?.isBookmarked ?? item?.bookmarked ?? false),
-      };
-    });
+    const contentArray = extractPageArray(rawData);
+    const content = contentArray.map((item) => mapToVocabCard(item, { isLearned: true }));
 
     return {
       content,
-      totalPages: rawData?.totalPages ?? 1,
-      totalElements: rawData?.totalElements ?? content.length,
-      size: rawData?.size ?? size,
-      number: rawData?.number ?? page,
-      first: rawData?.first ?? page === 0,
-      last: rawData?.last ?? true,
-      empty: rawData?.empty ?? content.length === 0,
+      totalPages: Number(rawData?.totalPages ?? 1),
+      totalElements: Number(rawData?.totalElements ?? content.length),
+      size: Number(rawData?.size ?? size),
+      number: Number(rawData?.number ?? page),
+      first: Boolean(rawData?.first ?? page === 0),
+      last: Boolean(rawData?.last ?? true),
+      empty: Boolean(rawData?.empty ?? content.length === 0),
     };
   },
 
-  /**
-   * Get the authenticated user's learned words.
-   * GET /user/private/learnedVocabs
-   */
   getLearned: async (page = 0, size = 50): Promise<VocabCard[]> => {
     const res = await vocabApi.getLearnedVocabs(page, size);
     return res.content;
   },
 
   /**
-   * Toggle practice queue state for the authenticated user.
-   * POST /user/practice/:vocabId
+   * Toggle practice queue state (client-compatible helper kept for AddToPracticeToggleButton / PracticeTabView).
    */
   togglePractice: async (vocabId: number): Promise<void> => {
-    await axiosInstance.post(`${USER_BASE}/practice/${vocabId}`);
+    await axiosInstance.post(`/user/practice/${vocabId}`);
   },
 
   /**
-   * Get the authenticated user's practice queue.
-   * GET /user/practice
+   * Get practice queue (client-compatible helper kept for PracticeTabView).
    */
   getPracticeQueue: async (): Promise<VocabCard[]> => {
-    const res = await axiosInstance.get<any>(`${USER_BASE}/practice`);
+    const res = await axiosInstance.get<any>('/user/practice');
     const rawList = Array.isArray(res.data?.data) ? res.data.data : Array.isArray(res.data) ? res.data : [];
     return rawList.map((item: any) =>
       item && item.vocab && typeof item.vocab === 'object'
         ? item
-        : { vocab: item, isLearned: false, isBookmarked: false }
+        : mapToVocabCard(item)
     );
   },
 
   /**
-   * Filter vocabulary cards by useCaseTag (e.g. "CUET", "UPSC", "GRE", "CAT", "SSC")
+   * Filter vocabulary cards by VocabType (WORD | PHRASE | IDIOM | PHRASAL_VERB).
+   * - SUBSCRIBED_USER -> GET /user/private/filterByType (VocabCardResponseDto[])
+   * - Free logged-in USER -> GET /user/public/filterByType (VocabCardResponseDto[])
+   * - Unauthenticated guest -> NEVER calls /user/public/filterByType (requires auth);
+   *   falls back to /vocabs/public/all + client-side filtering by vocabType.
+   */
+  filterVocabsByType: async ({
+    vocabType,
+    page = 0,
+    size = 10,
+    sortBy = 'id',
+    signal,
+  }: FilterVocabsByTypeParams): Promise<PaginatedResponse<VocabCard> & { hasMore: boolean }> => {
+    const normalizedType = String(vocabType).trim().toUpperCase() as VocabType;
+
+    if (!isAuthenticatedSession()) {
+      const publicRes = await vocabApi.getVocabList({ page, size, sortBy, signal });
+      const filtered = publicRes.content.filter(
+        (card) => String(card.vocab.vocabType || '').toUpperCase() === normalizedType
+      );
+      const hasMore = !publicRes.last;
+      return {
+        ...publicRes,
+        content: filtered,
+        totalElements: filtered.length,
+        empty: filtered.length === 0,
+        hasMore,
+      };
+    }
+
+    const url = isSubscribedSession()
+      ? `${USER_PRIVATE_BASE}/filterByType`
+      : `${USER_PUBLIC_BASE}/filterByType`;
+
+    const res = await axiosInstance.get<any[]>(url, {
+      params: {
+        vocabType: normalizedType,
+        page,
+        size,
+        sortBy,
+      },
+      signal,
+    });
+
+    const rawArray = extractPageArray(res.data);
+    const content = rawArray.map((item) => mapToVocabCard(item));
+    const hasMore = content.length === size;
+
+    return {
+      content,
+      hasMore,
+      totalPages: hasMore ? page + 2 : Math.max(1, page + 1),
+      totalElements: page * size + content.length + (hasMore ? 1 : 0),
+      size,
+      number: page,
+      first: page === 0,
+      last: !hasMore,
+      empty: content.length === 0,
+    };
+  },
+
+  /**
+   * Filter vocabulary cards by useCaseTag (SUBSCRIBED_USER only).
    * GET /user/private/filterVocab?useCaseTag={useCaseTag}&page={page}&size={size}&sortBy={sortBy}
    */
   filterVocabByUseCaseTag: async (
@@ -311,63 +408,29 @@ export const vocabApi = {
     size: number = 10,
     sortBy: string = 'id'
   ): Promise<PaginatedResponse<VocabCard>> => {
-    const token = getAuthToken();
-
-    const res = await axiosInstance.get<PaginatedResponse<any> | any>(`${USER_BASE}/private/filterVocab`, {
+    const normalizedTag = useCaseTag.trim().toUpperCase();
+    const res = await axiosInstance.get<PaginatedResponse<any> | any>(`${USER_PRIVATE_BASE}/filterVocab`, {
       params: {
-        useCaseTag,
+        useCaseTag: normalizedTag,
         page,
         size,
         sortBy,
       },
-      ...(token ? { headers: { Authorization: `Bearer ${token}` } } : {}),
     });
 
     const rawData = res.data;
-    const contentArray = Array.isArray(rawData?.content)
-      ? rawData.content
-      : Array.isArray(rawData?.data)
-      ? rawData.data
-      : Array.isArray(rawData)
-      ? rawData
-      : [];
-
-    const content: VocabCard[] = contentArray.map((item: any) => {
-      const vocabObj =
-        item && typeof item.vocabResponse === 'object' && item.vocabResponse !== null
-          ? item.vocabResponse
-          : item && typeof item.vocab === 'object' && item.vocab !== null
-          ? item.vocab
-          : item;
-
-      const vocab: Vocab = {
-        id: Number(vocabObj.id),
-        vocab: String(vocabObj.vocab || vocabObj.word || ''),
-        vocabType: vocabObj.vocabType || 'word',
-        useCaseTag: vocabObj.useCaseTag || '',
-        trick: vocabObj.trick || '',
-        meaning: vocabObj.meaning || '',
-        example: vocabObj.example || '',
-        message: vocabObj.message ?? null,
-        updatedAt: vocabObj.updatedAt ? String(vocabObj.updatedAt) : '',
-      };
-
-      return {
-        vocab,
-        isLearned: Boolean(item?.isLearned ?? item?.learned ?? false),
-        isBookmarked: Boolean(item?.isBookmarked ?? item?.bookmarked ?? false),
-      };
-    });
+    const contentArray = extractPageArray(rawData);
+    const content = contentArray.map((item) => mapToVocabCard(item));
 
     return {
       content,
-      totalPages: rawData?.totalPages ?? 1,
-      totalElements: rawData?.totalElements ?? content.length,
-      size: rawData?.size ?? size,
-      number: rawData?.number ?? page,
-      first: rawData?.first ?? page === 0,
-      last: rawData?.last ?? true,
-      empty: rawData?.empty ?? content.length === 0,
+      totalPages: Number(rawData?.totalPages ?? 1),
+      totalElements: Number(rawData?.totalElements ?? content.length),
+      size: Number(rawData?.size ?? size),
+      number: Number(rawData?.number ?? page),
+      first: Boolean(rawData?.first ?? page === 0),
+      last: Boolean(rawData?.last ?? true),
+      empty: Boolean(rawData?.empty ?? content.length === 0),
     };
   },
 };

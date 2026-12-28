@@ -1,7 +1,13 @@
+import axios from 'axios';
 import axiosInstance from '../axiosInstance';
-import type { Vocab } from '../../types';
+import type {
+  Vocab,
+  SubscriptionPlanAdminRequest,
+  SubscriptionPlanAdminResponse,
+} from '../../types';
 import { ENABLE_MOCK_DATA } from '../../utils/constants';
 import { logger } from '../../utils/logger';
+import { getMockSubscriptionPlans, setMockSubscriptionPlans } from '../mock/fixtures/subscriptionFixtures';
 
 export interface VocabInput {
   id?: number;
@@ -12,6 +18,7 @@ export interface VocabInput {
   meaning: string;
   example: string;
   message?: string;
+  isPremium?: boolean;
 }
 
 export interface AdminCategoryItem {
@@ -21,11 +28,12 @@ export interface AdminCategoryItem {
   count: number;
 }
 
-// Fixed Vocab Types matching VOCAB_TYPES = ['WORD', 'PHRASE', 'IDIOM'] as const
+// Fixed Vocab Types matching VOCAB_TYPES = ['WORD', 'PHRASE', 'IDIOM', 'PHRASAL_VERB'] as const
 export const FIXED_VOCAB_TYPES: AdminCategoryItem[] = [
   { id: '1', name: 'WORD', description: 'Single vocabulary term', count: 0 },
   { id: '2', name: 'PHRASE', description: 'Multi-word expression', count: 0 },
   { id: '3', name: 'IDIOM', description: 'Figurative expression', count: 0 },
+  { id: '4', name: 'PHRASAL_VERB', description: 'Verb combined with preposition or adverb', count: 0 },
 ];
 
 let mockUseCaseTags: AdminCategoryItem[] = [
@@ -106,8 +114,10 @@ let mockVocabs: (Vocab & { message?: string })[] = [
   },
 ];
 
+export type AdminVocabItem = Vocab & { message?: string };
+
 export interface AdminPaginatedVocabResponse {
-  content: (Vocab & { message?: string })[];
+  content: AdminVocabItem[];
   totalPages: number;
   totalElements: number;
   number: number;
@@ -116,18 +126,39 @@ export interface AdminPaginatedVocabResponse {
   last: boolean;
 }
 
+function normalizeAdminVocab(item: any): AdminVocabItem {
+  return {
+    id: Number(item.id),
+    vocab: String(item.vocab || item.word || ''),
+    vocabType: item.vocabType || 'WORD',
+    useCaseTag: String(item.useCaseTag || '').trim().toUpperCase(),
+    trick: item.trick || '',
+    meaning: item.meaning || '',
+    example: item.example || '',
+    message: item.message ?? undefined,
+    isPremium: Boolean(item.isPremium),
+    updatedAt: item.updatedAt ? String(item.updatedAt) : new Date().toISOString(),
+  };
+}
+
 export const adminApi = {
   /**
    * Get list of vocabulary entries for Admin Console with pagination details.
-   * GET /admin/allVocabs?page={page}&size={size}&sort=id
+   * GET /admin/allVocabs?page={page}&size={size}&sortBy=id
    */
-  getVocabs: async (page = 0, size = 10, sort = 'id'): Promise<AdminPaginatedVocabResponse> => {
+  getVocabs: async (
+    page = 0,
+    size = 10,
+    sortBy = 'id',
+    signal?: AbortSignal
+  ): Promise<AdminPaginatedVocabResponse> => {
     const pageNum = typeof page === 'number' && !isNaN(page) ? page : 0;
     const sizeNum = typeof size === 'number' && !isNaN(size) ? size : 10;
 
     try {
       const res = await axiosInstance.get<any>('/admin/allVocabs', {
-        params: { page: pageNum, size: sizeNum, sort },
+        params: { page: pageNum, size: sizeNum, sortBy },
+        signal,
       });
       const rawData = res.data;
       const contentArray = Array.isArray(rawData)
@@ -140,74 +171,107 @@ export const adminApi = {
               ? rawData.data.content
               : [];
 
-      const list: (Vocab & { message?: string })[] = contentArray.map((item: any) => ({
-        id: Number(item.id),
-        vocab: String(item.vocab || item.word || ''),
-        vocabType: item.vocabType || 'WORD',
-        useCaseTag: item.useCaseTag || '',
-        trick: item.trick || '',
-        meaning: item.meaning || '',
-        example: item.example || '',
-        message: item.message ?? undefined,
-        updatedAt: item.updatedAt ? String(item.updatedAt) : new Date().toISOString(),
-      }));
+      const list: AdminVocabItem[] = contentArray.map(normalizeAdminVocab);
 
-      const totalElements = Number(rawData?.totalElements ?? rawData?.data?.totalElements ?? (list.length > 0 ? list.length : mockVocabs.length));
-      const totalPages = Number(rawData?.totalPages ?? rawData?.data?.totalPages ?? Math.max(1, Math.ceil(totalElements / size)));
-      const currentPage = Number(rawData?.number ?? rawData?.page ?? page);
-
-      const items = list.length > 0 ? list : [...mockVocabs].slice(currentPage * size, (currentPage + 1) * size);
+      const totalElements = Number(rawData?.totalElements ?? rawData?.data?.totalElements ?? list.length);
+      const totalPages = Number(rawData?.totalPages ?? rawData?.data?.totalPages ?? Math.max(1, Math.ceil(totalElements / sizeNum)));
+      const currentPage = Number(rawData?.number ?? rawData?.page ?? pageNum);
 
       return {
-        content: items,
-        totalElements: list.length > 0 ? totalElements : mockVocabs.length,
-        totalPages: list.length > 0 ? totalPages : Math.max(1, Math.ceil(mockVocabs.length / size)),
+        content: list,
+        totalElements,
+        totalPages,
         number: currentPage,
-        size,
+        size: sizeNum,
         first: currentPage === 0,
         last: currentPage >= totalPages - 1,
       };
     } catch (e) {
+      if (axios.isCancel(e) || signal?.aborted) {
+        throw e;
+      }
       if (ENABLE_MOCK_DATA) {
-        logger.warn('[adminApi] GET /admin/all/Vocabs failed, using fallback mock dataset:', e);
+        logger.warn('[adminApi] GET /admin/allVocabs failed, using fallback mock dataset:', e);
       } else {
         throw e;
       }
     }
     const totalElements = mockVocabs.length;
-    const totalPages = Math.max(1, Math.ceil(totalElements / size));
-    const sliced = [...mockVocabs].slice(page * size, (page + 1) * size);
+    const totalPages = Math.max(1, Math.ceil(totalElements / sizeNum));
+    const sliced = [...mockVocabs].slice(pageNum * sizeNum, (pageNum + 1) * sizeNum);
     return {
       content: sliced,
       totalElements,
       totalPages,
-      number: page,
-      size,
-      first: page === 0,
-      last: page >= totalPages - 1,
+      number: pageNum,
+      size: sizeNum,
+      first: pageNum === 0,
+      last: pageNum >= totalPages - 1,
     };
   },
 
-  getVocabById: async (id: number): Promise<(Vocab & { message?: string }) | null> => {
+  /**
+   * Search vocabulary entries for Admin Console.
+   * GET /admin/serach?query={query}&page={page}&size={size}
+   * Note: Backend endpoint is spelled `/admin/serach` and returns VocabResponse[].
+   */
+  searchVocabsForAdmin: async (
+    query: string,
+    page = 0,
+    size = 10,
+    signal?: AbortSignal
+  ): Promise<AdminVocabItem[]> => {
+    const trimmed = query.trim();
+    if (!trimmed) return [];
+
+    const pageNum = typeof page === 'number' && !isNaN(page) && page >= 0 ? page : 0;
+    const sizeNum = typeof size === 'number' && !isNaN(size) && size > 0 ? size : 10;
+
     try {
-      const res = await axiosInstance.get<any>(`/admin/vocabs/${id}`);
-      const item = res.data?.data ?? res.data;
-      if (item && typeof item === 'object') return item;
+      const res = await axiosInstance.get<any>('/admin/serach', {
+        params: { query: trimmed, page: pageNum, size: sizeNum },
+        signal,
+      });
+      const rawData = res.data;
+      const list = Array.isArray(rawData)
+        ? rawData
+        : Array.isArray(rawData?.content)
+          ? rawData.content
+          : Array.isArray(rawData?.data)
+            ? rawData.data
+            : [];
+      return list.map(normalizeAdminVocab);
     } catch (e) {
-      if (!ENABLE_MOCK_DATA) throw e;
+      if (axios.isCancel(e) || signal?.aborted) {
+        throw e;
+      }
+      if (ENABLE_MOCK_DATA) {
+        logger.warn('[adminApi] GET /admin/serach failed, using fallback mock search:', e);
+      } else {
+        throw e;
+      }
     }
-    return mockVocabs.find((v) => v.id === id) || null;
+
+    const q = trimmed.toLowerCase();
+    const matches = mockVocabs.filter(
+      (item) =>
+        item.vocab.toLowerCase().includes(q) ||
+        item.meaning.toLowerCase().includes(q) ||
+        (item.trick && item.trick.toLowerCase().includes(q))
+    );
+    return matches.slice(pageNum * sizeNum, (pageNum + 1) * sizeNum);
   },
 
   createVocab: async (input: VocabInput): Promise<Vocab & { message?: string }> => {
     const payload = {
       vocab: String(input.vocab || '').trim(),
       vocabType: String(input.vocabType || 'WORD').toUpperCase().trim(),
-      useCaseTag: String(input.useCaseTag || '').trim(),
+      useCaseTag: String(input.useCaseTag || '').trim().toUpperCase(),
       trick: String(input.trick || '').trim(),
       meaning: String(input.meaning || '').trim(),
       example: String(input.example || '').trim(),
       message: input.message ? String(input.message).trim() : '',
+      isPremium: Boolean(input.isPremium),
     };
 
     try {
@@ -218,11 +282,12 @@ export const adminApi = {
           id: Number(created.id),
           vocab: String(created.vocab || payload.vocab),
           vocabType: (created.vocabType || payload.vocabType) as any,
-          useCaseTag: String(created.useCaseTag ?? payload.useCaseTag),
+          useCaseTag: String(created.useCaseTag ?? payload.useCaseTag).toUpperCase(),
           trick: String(created.trick ?? payload.trick),
           meaning: String(created.meaning ?? payload.meaning),
           example: String(created.example ?? payload.example),
           message: created.message ?? payload.message ?? undefined,
+          isPremium: Boolean(created.isPremium ?? payload.isPremium),
           updatedAt: created.updatedAt ? String(created.updatedAt) : new Date().toISOString(),
         };
         mockVocabs = [newVocab, ...mockVocabs];
@@ -245,6 +310,7 @@ export const adminApi = {
       meaning: payload.meaning,
       example: payload.example,
       message: payload.message || undefined,
+      isPremium: payload.isPremium,
       updatedAt: new Date().toISOString(),
     };
     mockVocabs = [newVocab, ...mockVocabs];
@@ -253,14 +319,15 @@ export const adminApi = {
 
   updateVocab: async (id: number, input: VocabInput): Promise<Vocab & { message?: string }> => {
     // Only send fields supported by Spring Boot switch statement (do NOT include 'id' in body)
-    const payload: Record<string, string> = {
+    const payload: Record<string, string | boolean> = {
       vocab: String(input.vocab || '').trim(),
       vocabType: String(input.vocabType || 'WORD').toUpperCase().trim(),
-      useCaseTag: String(input.useCaseTag || '').trim(),
+      useCaseTag: String(input.useCaseTag || '').trim().toUpperCase(),
       trick: String(input.trick || '').trim(),
       meaning: String(input.meaning || '').trim(),
       example: String(input.example || '').trim(),
       message: String(input.message || '').trim(),
+      isPremium: Boolean(input.isPremium),
     };
 
     try {
@@ -273,11 +340,12 @@ export const adminApi = {
           id: Number(updated.id ?? id),
           vocab: String(updated.vocab || payload.vocab),
           vocabType: (updated.vocabType || payload.vocabType) as any,
-          useCaseTag: String(updated.useCaseTag ?? payload.useCaseTag),
+          useCaseTag: String(updated.useCaseTag ?? payload.useCaseTag).toUpperCase(),
           trick: String(updated.trick ?? payload.trick),
           meaning: String(updated.meaning ?? payload.meaning),
           example: String(updated.example ?? payload.example),
           message: updated.message ?? payload.message ?? undefined,
+          isPremium: Boolean(updated.isPremium ?? payload.isPremium),
           updatedAt: updated.updatedAt ? String(updated.updatedAt) : new Date().toISOString(),
         };
         const idx = mockVocabs.findIndex((v) => v.id === id);
@@ -295,13 +363,14 @@ export const adminApi = {
     if (idx === -1) {
       const fallbackItem = {
         id,
-        vocab: payload.vocab,
+        vocab: String(payload.vocab),
         vocabType: payload.vocabType as any,
-        useCaseTag: payload.useCaseTag,
-        trick: payload.trick,
-        meaning: payload.meaning,
-        example: payload.example,
-        message: payload.message || undefined,
+        useCaseTag: String(payload.useCaseTag),
+        trick: String(payload.trick),
+        meaning: String(payload.meaning),
+        example: String(payload.example),
+        message: payload.message ? String(payload.message) : undefined,
+        isPremium: Boolean(payload.isPremium),
         updatedAt: new Date().toISOString(),
       };
       return fallbackItem;
@@ -309,33 +378,18 @@ export const adminApi = {
 
     const updated = {
       ...mockVocabs[idx],
-      vocab: payload.vocab,
+      vocab: String(payload.vocab),
       vocabType: payload.vocabType as any,
-      useCaseTag: payload.useCaseTag,
-      trick: payload.trick,
-      meaning: payload.meaning,
-      example: payload.example,
-      message: payload.message || undefined,
+      useCaseTag: String(payload.useCaseTag),
+      trick: String(payload.trick),
+      meaning: String(payload.meaning),
+      example: String(payload.example),
+      message: payload.message ? String(payload.message) : undefined,
+      isPremium: Boolean(payload.isPremium),
       updatedAt: new Date().toISOString(),
     };
     mockVocabs[idx] = updated;
     return updated;
-  },
-
-  deleteVocab: async (id: number): Promise<{ success: boolean; id: number }> => {
-    try {
-      const res = await axiosInstance.delete<any>(`/admin/vocabs/${id}`);
-      mockVocabs = mockVocabs.filter((v) => v.id !== id);
-      return res.data?.data ?? res.data ?? { success: true, id };
-    } catch (e) {
-      if (ENABLE_MOCK_DATA) {
-        logger.warn('[adminApi] DELETE /admin/vocabs failed, using local fallback:', e);
-      } else {
-        throw e;
-      }
-    }
-    mockVocabs = mockVocabs.filter((v) => v.id !== id);
-    return { success: true, id };
   },
 
   // --- Fixed Vocab Types ---
@@ -351,37 +405,152 @@ export const adminApi = {
     return [...mockUseCaseTags];
   },
 
-  addUseCaseTag: async (name: string, description: string): Promise<AdminCategoryItem> => {
+  // --- Subscription Plans CRUD ---
+  /**
+   * GET /admin/allSubscriptionPlans
+   */
+  getSubscriptionPlans: async (): Promise<SubscriptionPlanAdminResponse[]> => {
     try {
-      const res = await axiosInstance.post<any>('/admin/usecase-tags', { name, description });
-      const created = res.data?.data ?? res.data;
-      if (created && created.id) {
-        mockUseCaseTags = [...mockUseCaseTags, created];
-        return created;
-      }
+      const res = await axiosInstance.get<
+        SubscriptionPlanAdminResponse[] | { data?: SubscriptionPlanAdminResponse[] }
+      >('/admin/allSubscriptionPlans');
+      const raw = res.data;
+      const list = Array.isArray(raw) ? raw : Array.isArray(raw?.data) ? raw.data : [];
+      return list.map((p) => ({
+        subscriptionPlanId: Number(p.subscriptionPlanId),
+        planName: String(p.planName || ''),
+        durationInMonths: Number(p.durationInMonths),
+        planPrice: Number(p.planPrice),
+        referralPointsRequired: Number(p.referralPointsRequired ?? 50),
+        orderCount: p.orderCount !== undefined ? Number(p.orderCount) : 0,
+        createdAt: p.createdAt,
+        updatedAt: p.updatedAt,
+        updatedByAdmin: p.updatedByAdmin,
+        createdByAdmin: p.createdByAdmin,
+      }));
     } catch (e) {
-      if (!ENABLE_MOCK_DATA) throw e;
+      if (ENABLE_MOCK_DATA) {
+        logger.warn('[adminApi] GET /admin/allSubscriptionPlans failed, using mock plans:', e);
+        return getMockSubscriptionPlans();
+      }
+      throw e;
     }
-    const newItem = {
-      id: String(Date.now()),
-      name: name.toUpperCase().trim(),
-      description: description.trim(),
-      count: 0,
-    };
-    mockUseCaseTags = [...mockUseCaseTags, newItem];
-    return newItem;
   },
 
-  deleteUseCaseTag: async (id: string): Promise<boolean> => {
+  /**
+   * POST /admin/addSubscriptionPlan
+   */
+  addSubscriptionPlan: async (
+    input: SubscriptionPlanAdminRequest
+  ): Promise<SubscriptionPlanAdminResponse> => {
+    const payload: SubscriptionPlanAdminRequest = {
+      planName: input.planName.trim(),
+      durationInMonths: Number(input.durationInMonths),
+      planPrice: Number(input.planPrice),
+      referralPointsRequired: Number(input.referralPointsRequired ?? 50),
+    };
     try {
-      await axiosInstance.delete(`/admin/usecase-tags/${id}`);
-      mockUseCaseTags = mockUseCaseTags.filter((item) => item.id !== id);
-      return true;
+      const res = await axiosInstance.post<
+        SubscriptionPlanAdminResponse | { data?: SubscriptionPlanAdminResponse }
+      >('/admin/addSubscriptionPlan', payload);
+      const raw = res.data;
+      const created = raw && 'data' in raw && raw.data ? raw.data : (raw as SubscriptionPlanAdminResponse);
+      setMockSubscriptionPlans([...getMockSubscriptionPlans(), created]);
+      return created;
     } catch (e) {
       if (!ENABLE_MOCK_DATA) throw e;
+      logger.warn('[adminApi] POST /admin/addSubscriptionPlan failed, using local fallback:', e);
     }
-    mockUseCaseTags = mockUseCaseTags.filter((item) => item.id !== id);
-    return true;
+    const existing = getMockSubscriptionPlans();
+    const nextId =
+      existing.length > 0
+        ? Math.max(...existing.map((p) => p.subscriptionPlanId)) + 1
+        : 1;
+    const fallback: SubscriptionPlanAdminResponse = {
+      subscriptionPlanId: nextId,
+      planName: payload.planName,
+      durationInMonths: payload.durationInMonths,
+      planPrice: payload.planPrice,
+      referralPointsRequired: payload.referralPointsRequired,
+      orderCount: 0,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    setMockSubscriptionPlans([...existing, fallback]);
+    return fallback;
+  },
+
+  /**
+   * PATCH /admin/updateSubscriptionPlan?subscriptionPlanId={id}
+   */
+  updateSubscriptionPlan: async (
+    subscriptionPlanId: number,
+    updates: Partial<SubscriptionPlanAdminRequest>
+  ): Promise<SubscriptionPlanAdminResponse> => {
+    const payload: Record<string, string | number> = {};
+    if (updates.planName !== undefined) payload.planName = updates.planName.trim();
+    if (updates.durationInMonths !== undefined) payload.durationInMonths = Number(updates.durationInMonths);
+    if (updates.planPrice !== undefined) payload.planPrice = Number(updates.planPrice);
+    if (updates.referralPointsRequired !== undefined) {
+      payload.referralPointsRequired = Number(updates.referralPointsRequired);
+    }
+
+    try {
+      const res = await axiosInstance.patch<
+        SubscriptionPlanAdminResponse | { data?: SubscriptionPlanAdminResponse }
+      >('/admin/updateSubscriptionPlan', payload, {
+        params: { subscriptionPlanId },
+      });
+      const raw = res.data;
+      const updated = raw && 'data' in raw && raw.data ? raw.data : (raw as SubscriptionPlanAdminResponse);
+      setMockSubscriptionPlans(
+        getMockSubscriptionPlans().map((p) =>
+          p.subscriptionPlanId === subscriptionPlanId ? updated : p
+        )
+      );
+      return updated;
+    } catch (e) {
+      if (!ENABLE_MOCK_DATA) throw e;
+      logger.warn('[adminApi] PATCH /admin/updateSubscriptionPlan failed, using local fallback:', e);
+    }
+    const current = getMockSubscriptionPlans();
+    const existing = current.find((p) => p.subscriptionPlanId === subscriptionPlanId);
+    const updated: SubscriptionPlanAdminResponse = {
+      subscriptionPlanId,
+      planName: (payload.planName as string) ?? existing?.planName ?? 'Plan',
+      durationInMonths: (payload.durationInMonths as number) ?? existing?.durationInMonths ?? 1,
+      planPrice: (payload.planPrice as number) ?? existing?.planPrice ?? 100,
+      referralPointsRequired:
+        (payload.referralPointsRequired as number) ?? existing?.referralPointsRequired ?? 50,
+      orderCount: existing?.orderCount ?? 0,
+      createdAt: existing?.createdAt ?? new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    setMockSubscriptionPlans(
+      current.map((p) => (p.subscriptionPlanId === subscriptionPlanId ? updated : p))
+    );
+    return updated;
+  },
+
+  /**
+   * DELETE /admin/deleteSubscriptionPlan?subscriptionPlanId={id}
+   */
+  deleteSubscriptionPlan: async (subscriptionPlanId: number): Promise<void> => {
+    try {
+      await axiosInstance.delete('/admin/deleteSubscriptionPlan', {
+        params: { subscriptionPlanId },
+      });
+      setMockSubscriptionPlans(
+        getMockSubscriptionPlans().filter((p) => p.subscriptionPlanId !== subscriptionPlanId)
+      );
+      return;
+    } catch (e) {
+      if (!ENABLE_MOCK_DATA) throw e;
+      logger.warn('[adminApi] DELETE /admin/deleteSubscriptionPlan failed, using local fallback:', e);
+    }
+    setMockSubscriptionPlans(
+      getMockSubscriptionPlans().filter((p) => p.subscriptionPlanId !== subscriptionPlanId)
+    );
   },
 };
 

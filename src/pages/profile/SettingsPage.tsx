@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
-import { User, Mail, AtSign, Shield, Sun, Moon, Sparkles, Save } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { User, Mail, AtSign, Shield, Sun, Moon, Sparkles, Save, Trash2, AlertTriangle } from 'lucide-react';
 import { useAuthStore } from '../../store/useAuthStore';
 import { useUIStore } from '../../store/useUIStore';
 import { useThemeStore } from '../../store/useThemeStore';
@@ -9,7 +10,8 @@ import { normalizeError } from '../../utils/errorHandler';
 import { logger } from '../../utils/logger';
 
 export default function SettingsPage() {
-  const { user, profile, setProfile } = useAuthStore();
+  const navigate = useNavigate();
+  const { user, profile, setProfile, logout } = useAuthStore();
   const { addToast } = useUIStore();
   const { theme, toggleTheme } = useThemeStore();
 
@@ -17,6 +19,8 @@ export default function SettingsPage() {
   const [lastName, setLastName] = useState('');
   const [email, setEmail] = useState('');
   const [isSaving, setIsSaving] = useState(false);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [isDeletingAccount, setIsDeletingAccount] = useState(false);
 
   // Sync initial form values from auth store / profile response
   useEffect(() => {
@@ -71,7 +75,7 @@ export default function SettingsPage() {
             totalLearned: 0,
             currentStreak: 1,
             maxStreak: 1,
-            isStreakActiveToday: true,
+            streakActiveToday: true,
           }),
           firstName: updatedProfile.firstName || trimmedFirst,
           lastName: updatedProfile.lastName ?? trimmedLast,
@@ -95,6 +99,22 @@ export default function SettingsPage() {
     setFirstName(profile?.firstName || user?.firstName || '');
     setLastName(profile?.lastName || user?.lastName || '');
     setEmail(profile?.email || user?.email || '');
+  };
+
+  const handleDeleteAccount = async () => {
+    setIsDeletingAccount(true);
+    try {
+      await authApi.deleteAccount();
+      logout();
+      addToast('Your account has been permanently deleted.', 'info');
+      navigate('/', { replace: true });
+    } catch (err) {
+      logger.error('Account deletion failed:', err);
+      addToast(normalizeError(err).message || 'Failed to delete account.', 'error');
+    } finally {
+      setIsDeletingAccount(false);
+      setConfirmDeleteOpen(false);
+    }
   };
 
   return (
@@ -283,6 +303,70 @@ export default function SettingsPage() {
             Switch Theme
           </button>
         </div>
+      </div>
+
+      {/* ─── 3. DANGER ZONE (ACCOUNT DELETION) ─── */}
+      <div className="bg-cream-card rounded-2xl p-6 sm:p-8 border border-red-500/20 shadow-[0_8px_30px_rgba(0,0,0,0.08)] flex flex-col gap-5">
+        <div className="flex items-center gap-3 border-b border-black/5 dark:border-white/5 pb-4">
+          <div className="w-10 h-10 rounded-xl bg-red-500/10 text-red-500 flex items-center justify-center shrink-0 border border-red-500/20">
+            <AlertTriangle size={20} />
+          </div>
+          <div className="flex flex-col">
+            <h2 className="font-bricolage text-[20px] font-bold text-ink leading-tight">
+              Danger Zone
+            </h2>
+            <span className="font-inter text-[12px] text-ink-soft">
+              Permanently delete your account and all associated learning data
+            </span>
+          </div>
+        </div>
+
+        {!confirmDeleteOpen ? (
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 rounded-xl bg-red-500/5 border border-red-500/15">
+            <div className="flex flex-col">
+              <span className="font-inter text-[14px] font-semibold text-ink">
+                Delete Account
+              </span>
+              <span className="font-inter text-[12px] text-ink-soft">
+                This action cannot be undone. Your bookmarks, progress, and subscription data will be removed.
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setConfirmDeleteOpen(true)}
+              className="px-4 py-2.5 rounded-xl font-inter text-[13px] font-bold text-white bg-red-500 hover:bg-red-600 shadow-sm transition-all border-none cursor-pointer flex items-center justify-center gap-2 shrink-0"
+            >
+              <Trash2 size={15} />
+              Delete Account
+            </button>
+          </div>
+        ) : (
+          <div className="p-4 rounded-xl bg-red-500/10 border border-red-500/30 flex flex-col gap-4">
+            <p className="font-inter text-[13px] font-medium text-ink m-0">
+              Are you sure you want to permanently delete your account{' '}
+              <strong>@{profile?.username || user?.username || 'user'}</strong>? This cannot be undone.
+            </p>
+            <div className="flex items-center justify-end gap-3">
+              <button
+                type="button"
+                disabled={isDeletingAccount}
+                onClick={() => setConfirmDeleteOpen(false)}
+                className="px-4 py-2 rounded-xl font-inter text-[13px] font-semibold text-ink-soft bg-black/5 dark:bg-white/10 hover:bg-black/10 border-none cursor-pointer disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={isDeletingAccount}
+                onClick={handleDeleteAccount}
+                className="px-4 py-2 rounded-xl font-inter text-[13px] font-bold text-white bg-red-600 hover:bg-red-700 border-none cursor-pointer flex items-center gap-2 disabled:opacity-50"
+              >
+                <Trash2 size={14} />
+                {isDeletingAccount ? 'Deleting...' : 'Confirm Delete Account'}
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
     </div>

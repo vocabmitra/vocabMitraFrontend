@@ -3,12 +3,21 @@ import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-route
 import { ProtectedRoute } from './ProtectedRoute';
 import { AdminRoute } from './AdminRoute';
 import { useAuthStore } from '../store/useAuthStore';
+import { AUTH_TOKEN_KEY } from '../utils/constants';
+import { isNonEmptyToken, isTokenExpired } from '../utils/jwt';
+import { isAdminRole } from '../types';
 import { AnimatedBackground } from '../components/ui/AnimatedBackground';
 
 // Lazy load pages for code splitting
 const HomePage = lazy(() => import('../pages/HomePage'));
 const VocabPage = lazy(() => import('../pages/VocabPage'));
+const PlansPage = lazy(() => import('../pages/PlansPage'));
 const AuthPage = lazy(() => import('../pages/AuthPage'));
+const ResetPasswordPage = lazy(() => import('../pages/ResetPasswordPage'));
+const OurApproachPage = lazy(() => import('../pages/OurApproachPage'));
+const HowItWorksPage = lazy(() => import('../pages/HowItWorksPage'));
+const FaqPage = lazy(() => import('../pages/FaqPage'));
+const PaymentPolicyPage = lazy(() => import('../pages/PaymentPolicyPage'));
 const ProfileLayout = lazy(() => import('../components/layout/ProfileLayout'));
 const DashboardView = lazy(() => import('../pages/profile/DashboardView'));
 const UserWordListPage = lazy(() => import('../features/profile/UserWordListPage'));
@@ -40,11 +49,12 @@ function LoadingFallback() {
 function AuthRedirect({ children }: { children: React.ReactNode }) {
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   const user = useAuthStore((s) => s.user);
-  const roleUpper = user?.role ? String(user.role).toUpperCase() : '';
-  const isAdmin = roleUpper === 'ADMIN' || roleUpper === 'ROLE_ADMIN';
+  const storeToken = useAuthStore((s) => s.token);
+  const token = storeToken || localStorage.getItem(AUTH_TOKEN_KEY);
+  const hasValidSession = isNonEmptyToken(token) && !isTokenExpired(token) && (isAuthenticated || Boolean(user));
 
-  if (isAuthenticated) {
-    return <Navigate to={isAdmin ? '/admin' : '/profile'} replace />;
+  if (hasValidSession) {
+    return <Navigate to={isAdminRole(user?.role) ? '/admin' : '/profile'} replace />;
   }
   return <>{children}</>;
 }
@@ -61,8 +71,10 @@ function BackgroundManager() {
 function NonAdminRoute({ children }: { children: React.ReactNode }) {
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   const user = useAuthStore((s) => s.user);
-  const roleUpper = user?.role ? String(user.role).toUpperCase() : '';
-  const isAdmin = isAuthenticated && (roleUpper === 'ADMIN' || roleUpper === 'ROLE_ADMIN');
+  const storeToken = useAuthStore((s) => s.token);
+  const token = storeToken || localStorage.getItem(AUTH_TOKEN_KEY);
+  const hasValidSession = isNonEmptyToken(token) && !isTokenExpired(token) && (isAuthenticated || Boolean(user));
+  const isAdmin = hasValidSession && isAdminRole(user?.role);
 
   if (isAdmin) {
     return <Navigate to="/admin" replace />;
@@ -99,6 +111,19 @@ export function AppRouter() {
               </NonAdminRoute>
             }
           />
+          <Route
+            path="/plans"
+            element={
+              <NonAdminRoute>
+                <PlansPage />
+              </NonAdminRoute>
+            }
+          />
+          <Route path="/our-approach" element={<OurApproachPage />} />
+          <Route path="/how-it-works" element={<HowItWorksPage />} />
+          <Route path="/faq" element={<FaqPage />} />
+          <Route path="/payment-policy" element={<PaymentPolicyPage />} />
+          <Route path="/refund-policy" element={<Navigate to="/payment-policy" replace />} />
 
           {/* Auth — redirect away if already logged in */}
           <Route
@@ -109,6 +134,7 @@ export function AppRouter() {
               </AuthRedirect>
             }
           />
+          <Route path="/reset-password" element={<ResetPasswordPage />} />
 
           {/* Protected routes — profile section */}
           <Route
@@ -125,6 +151,7 @@ export function AppRouter() {
             <Route path="learned" element={<ProgressView />} />
             <Route path="exam-focus" element={<CuetFocusPage />} />
             <Route path="cuet-focus" element={<Navigate to="/profile/exam-focus" replace />} />
+            <Route path="plans" element={<Navigate to="/plans" replace />} />
             <Route path="settings" element={<SettingsPage />} />
           </Route>
 

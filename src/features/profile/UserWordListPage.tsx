@@ -10,15 +10,17 @@ import {
   MessageSquare,
   PenTool,
   Link as LinkIcon,
-  Globe,
   RefreshCw,
+  Crown,
 } from 'lucide-react';
 import { ShrinkVocabCard } from '../../components/vocab/ShrinkVocabCard';
 import { VocabCard } from '../../components/vocab/VocabCard';
 import { OpenVocabCard } from '../../components/vocab/OpenVocabCard';
 import { PracticeSessionLauncher } from '../../components/vocab/PracticeSessionLauncher';
-import { vocabApi } from '../../api/endpoints/vocab.api';
-import type { VocabCard as VocabCardType } from '../../types';
+import { vocabApi, isSubscribedSession } from '../../api/endpoints/vocab.api';
+import { useAuthStore } from '../../store/useAuthStore';
+import { isSubscribedRole, type VocabCard as VocabCardType } from '../../types';
+import { logger } from '../../utils/logger';
 
 type Mode = 'learned' | 'bookmarked';
 
@@ -28,13 +30,17 @@ interface UserWordListPageProps {
 
 const SUB_TABS = [
   { id: 'vocabulary', title: 'Vocabulary', icon: BookOpen },
-  { id: 'foreign-words', title: 'Foreign Words', icon: Globe },
-  { id: 'idioms-and-phrases', title: 'Idioms & Phrases', icon: MessageSquare },
-  { id: 'one-word-sub', title: 'One Word Sub.', icon: PenTool },
+  { id: 'words', title: 'Words', icon: PenTool },
+  { id: 'idioms', title: 'Idioms', icon: MessageSquare },
   { id: 'phrasal-verbs', title: 'Phrasal Verbs', icon: LinkIcon },
+  { id: 'phrases', title: 'Phrases', icon: BookOpen },
 ];
 
 export default function UserWordListPage({ mode }: UserWordListPageProps) {
+  const userRole = useAuthStore((s) => s.user?.role);
+  const token = useAuthStore((s) => s.token);
+  const isSubscribed = Boolean(token && isSubscribedRole(userRole)) || isSubscribedSession();
+
   const [openCard, setOpenCard] = useState<VocabCardType | null>(null);
   const [activeTab, setActiveTab] = useState('vocabulary');
   const [selectedYear, setSelectedYear] = useState('All Years');
@@ -50,6 +56,13 @@ export default function UserWordListPage({ mode }: UserWordListPageProps) {
   }, [mode]);
 
   useEffect(() => {
+    if (!isSubscribed) {
+      setRawCards([]);
+      setTotalPages(1);
+      setIsLoading(false);
+      return;
+    }
+
     const fetchData = async () => {
       setIsLoading(true);
       try {
@@ -63,13 +76,13 @@ export default function UserWordListPage({ mode }: UserWordListPageProps) {
           setTotalPages(res.totalPages || 1);
         }
       } catch (err) {
-        console.error(`Failed to fetch ${mode} words`, err);
+        logger.error(`Failed to fetch ${mode} words`, err);
       } finally {
         setIsLoading(false);
       }
     };
     fetchData();
-  }, [mode, page, pageSize, openCard]);
+  }, [mode, page, pageSize, openCard, isSubscribed]);
 
   // Filtering Logic
   const filteredCards = useMemo(() => {
@@ -101,14 +114,47 @@ export default function UserWordListPage({ mode }: UserWordListPageProps) {
       if (!matchesSearch) return false;
 
       const typeUpper = (card.vocab.vocabType || '').toUpperCase();
-      if (activeTab === 'idioms-and-phrases' && typeUpper !== 'IDIOM' && typeUpper !== 'PHRASE') return false;
-      if (activeTab === 'one-word-sub' && typeUpper !== 'WORD') return false;
-      if (activeTab === 'phrasal-verbs' && typeUpper !== 'PHRASE') return false;
-      if (activeTab === 'foreign-words' && typeUpper !== 'FOREIGN') return false;
+      if (activeTab === 'words' && typeUpper !== 'WORD') return false;
+      if (activeTab === 'idioms' && typeUpper !== 'IDIOM') return false;
+      if (activeTab === 'phrasal-verbs' && typeUpper !== 'PHRASAL_VERB') return false;
+      if (activeTab === 'phrases' && typeUpper !== 'PHRASE') return false;
 
       return true;
     });
   }, [rawCards, searchQuery, activeTab, selectedYear, mode]);
+
+  if (!isSubscribed) {
+    return (
+      <div className="w-full flex flex-col gap-6 pb-12 max-w-[1200px] mx-auto pr-4 sm:pr-6 md:pr-8 mt-4">
+        <div className="flex items-center gap-3">
+          <Bookmark size={30} className="text-[#ea580c]" fill="#ea580c" />
+          <h1 className="font-bricolage text-3xl font-extrabold text-[#0f172a] dark:text-[#f8fafc] tracking-tight leading-tight m-0">
+            {mode === 'learned' ? 'LEARNED WORDS' : 'SAVED WORDS'}
+          </h1>
+        </div>
+        <div className="w-full bg-white/90 dark:bg-[#18181b] rounded-3xl p-10 sm:p-12 text-center border border-[#fed7aa] dark:border-orange-500/25 shadow-sm flex flex-col items-center gap-4">
+          <div className="w-14 h-14 rounded-2xl bg-orange-500/15 text-[#ea580c] dark:text-orange-400 flex items-center justify-center">
+            <Crown size={28} />
+          </div>
+          <h2 className="font-bricolage text-2xl font-bold text-[#0f172a] dark:text-[#f8fafc] m-0">
+            Upgrade to Premium
+          </h2>
+          <p className="font-inter text-sm text-[#64748b] dark:text-[#a1a1aa] max-w-md m-0">
+            Your bookmarks and learned progress are safely saved! Upgrade to Vocab Mitra Pro to review your full{' '}
+            {mode === 'learned' ? 'learned words' : 'bookmarked words'} list and unlock revision mode.
+          </p>
+          <Link
+            to="/plans"
+            className="mt-1 inline-flex items-center gap-2 font-bricolage font-bold text-[15px] text-white bg-gradient-to-r from-[#ff7a1a] to-[#ea580c] px-6 py-3 rounded-full shadow-[0_6px_18px_rgba(234,88,12,0.3)] hover:from-[#f97316] hover:to-[#d94c08] transition-all no-underline"
+          >
+            <Crown size={16} className="fill-white" />
+            Upgrade to Pro
+            <ArrowRight size={16} />
+          </Link>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="w-full flex flex-col gap-6 pb-12 max-w-[1200px] mx-auto pr-4 sm:pr-6 md:pr-8">
@@ -206,17 +252,14 @@ export default function UserWordListPage({ mode }: UserWordListPageProps) {
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 mt-2">
-              {filteredCards.map((card, idx) => {
-                const yearNum = 2024 - (idx % 4);
-                return (
-                  <ShrinkVocabCard
-                    key={card.vocab.id}
-                    vocabCard={{ ...card, isBookmarked: true }}
-                    tag={`CUET ${yearNum}`}
-                    onClick={() => setOpenCard(card)}
-                  />
-                );
-              })}
+              {filteredCards.map((card) => (
+                <ShrinkVocabCard
+                  key={card.vocab.id}
+                  vocabCard={{ ...card, isBookmarked: true }}
+                  tag={card.vocab.useCaseTag || card.vocab.vocabType}
+                  onClick={() => setOpenCard(card)}
+                />
+              ))}
             </div>
           )}
         </div>

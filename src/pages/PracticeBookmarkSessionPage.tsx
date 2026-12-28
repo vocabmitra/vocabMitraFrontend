@@ -1,8 +1,9 @@
 import { useState, useEffect, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { ArrowLeft, Trophy, RotateCcw, Zap, Check, X, Bookmark, Volume2, Lightbulb, PenLine, SkipForward } from 'lucide-react';
-import { vocabApi } from '../api/endpoints/vocab.api';
-import type { VocabCard as VocabCardType } from '../types';
+import { useNavigate, Link } from 'react-router-dom';
+import { ArrowLeft, Trophy, RotateCcw, Zap, Check, X, Bookmark, Volume2, Lightbulb, PenLine, SkipForward, Crown, ArrowRight } from 'lucide-react';
+import { vocabApi, isSubscribedSession } from '../api/endpoints/vocab.api';
+import { useAuthStore } from '../store/useAuthStore';
+import { isSubscribedRole, formatVocabTypeLabel, type VocabCard as VocabCardType } from '../types';
 import { BookmarkToggleButton } from '../components/vocab/BookmarkToggleButton';
 import { logger } from '../utils/logger';
 
@@ -25,10 +26,13 @@ function shuffleArray<T>(array: T[]): T[] {
 
 export default function PracticeBookmarkSessionPage() {
   const navigate = useNavigate();
+  const userRole = useAuthStore((s) => s.user?.role);
+  const token = useAuthStore((s) => s.token);
+  const isSubscribed = Boolean(token && isSubscribedRole(userRole)) || isSubscribedSession();
 
   const [cards, setCards] = useState<VocabCardType[]>([]);
   const [currentIndex, setCurrentIndex] = useState(0);
-  const [isLoading, setIsLoading] = useState(true);
+  const [isLoading, setIsLoading] = useState(isSubscribed);
 
   // Stats
   const [rememberedCount, setRememberedCount] = useState(0);
@@ -51,6 +55,10 @@ export default function PracticeBookmarkSessionPage() {
   const isWheelLockedRef = useRef<boolean>(false);
 
   const loadBookmarkedCards = async () => {
+    if (!isSubscribed) {
+      setIsLoading(false);
+      return;
+    }
     setIsLoading(true);
     try {
       const response = await vocabApi.getBookmarkedVocabs(0, 100);
@@ -72,8 +80,12 @@ export default function PracticeBookmarkSessionPage() {
   };
 
   useEffect(() => {
+    if (!isSubscribed) {
+      setIsLoading(false);
+      return;
+    }
     loadBookmarkedCards();
-  }, []);
+  }, [isSubscribed]);
 
   const totalCards = cards.length;
   const isFinished = currentIndex >= totalCards && totalCards > 0;
@@ -226,6 +238,35 @@ export default function PracticeBookmarkSessionPage() {
   const sessionDurationMs = startTime
     ? (endTime ?? Date.now()) - startTime
     : 0;
+
+  if (!isSubscribed) {
+    return (
+      <div className="min-h-screen w-full flex items-center justify-center bg-[#FAF2E7] p-6">
+        <div className="max-w-[420px] w-full bg-white rounded-3xl p-8 border border-[#fed7aa] shadow-md text-center flex flex-col items-center gap-4">
+          <div className="w-16 h-16 rounded-full bg-[#ffedd5] flex items-center justify-center text-[#ea580c]">
+            <Crown size={32} />
+          </div>
+          <h2 className="font-bricolage text-2xl font-bold text-[#0f172a]">Upgrade to Premium</h2>
+          <p className="font-inter text-sm text-[#64748b]">
+            Bookmark Practice sessions are available with Vocab Mitra Pro. Upgrade your plan to revise your saved words with flashcards!
+          </p>
+          <Link
+            to="/plans"
+            className="w-full py-3.5 px-6 rounded-2xl bg-[#ea580c] text-white font-bricolage font-bold text-[15px] shadow-sm hover:bg-[#c2410c] transition-all no-underline inline-flex items-center justify-center gap-2"
+          >
+            Upgrade to Pro
+            <ArrowRight size={16} />
+          </Link>
+          <button
+            onClick={() => navigate('/profile')}
+            className="text-xs font-inter font-semibold text-[#64748b] hover:text-[#0f172a] bg-transparent border-none cursor-pointer"
+          >
+            Back to Profile
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   if (isLoading) {
     return (
@@ -437,7 +478,7 @@ export default function PracticeBookmarkSessionPage() {
                         </div>
                         {currentCard.vocab.vocabType && (
                           <div className="font-inter text-[12px] text-[#64748b] mt-0.5">
-                            ({currentCard.vocab.vocabType.toLowerCase()})
+                            ({formatVocabTypeLabel(currentCard.vocab.vocabType).toLowerCase()})
                           </div>
                         )}
                       </div>
